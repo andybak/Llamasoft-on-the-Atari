@@ -230,6 +230,20 @@ Your own input always wins, so it's a duet, not a screensaver.
 
 Trip-A-Tron's harshest flashing palettes are calmed into gentle pulses.
 
+### Standalone native Trip-A-Tron port
+
+Build the `tripatron` CMake target and launch `build\tripatron.exe`. This first part of the port runs
+directly on Windows and needs no Atari disk. It implements two pattern types from the manual's Pattern
+Edit chapter, each with a new example pattern. **Decay** adds successive levels and shifts the colours
+of the earlier points. **Expandor** moves each point along its own velocity vector until its lifetime
+expires. Painting starts a pattern every 20 ms. The window draws at its output resolution, with
+Expandor motion interpolated between steps. Original pattern banks and KML shows still run in the
+collection's Trip-A-Tron.
+
+Hold the left mouse button and move to paint. Press **1** for Decay or **2** for Expandor. **M**
+toggles four-way reflection, **C** pauses or resumes palette cycling, and **Space** clears the canvas.
+**F1** shows the controls, **F11** toggles fullscreen, and **Esc** quits.
+
 ### Kinder on eyes and ears
 
 - **Flashes:** the full-screen white flashes and red strobes are removed. Some of them could be a real risk
@@ -312,7 +326,7 @@ cd Llamasoft-on-the-Atari
 cmd /c build.bat
 ```
 
-That gives `build\llamatron.exe` and `build\d2k.exe`. It looks for the disk images in `game\` next to the exe, the exe's folder,
+That gives `build\llamatron.exe`, `build\d2k.exe` and `build\tripatron.exe`. The collection looks for the disk images in `game\` next to the exe, the exe's folder,
 or the nearest `Private\` folder up the tree. `Tools\package_portable.ps1 -Release` builds the release zip.
 
 ## Credits and licence
