@@ -51,7 +51,7 @@ std::string Member(Bytes record, const char* extension) {
   while (!path.empty() && path.front() == '/') path.erase(0, 1);
   auto relative = std::filesystem::path(path) / std::string(stem, end);
   if (relative.is_absolute() || relative.has_root_name()) return {};
-  for (auto& part : relative)
+  for (const auto& part : relative)
     if (part == ".." || part == ".") return {};
   auto name = relative.generic_string() + extension;
   for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));

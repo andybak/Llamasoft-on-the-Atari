@@ -1,8 +1,12 @@
 #include "controls.h"
 
+#ifdef __APPLE__
+#include "mac_ui.h"
+#else
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -83,9 +87,12 @@ void Dot(SDL_Renderer* r, float x, float y, int radius, SDL_Color c) {
   }
 }
 
-// Rasterise the Windows UI typeface once at double size for high-density displays.
+// Rasterise the system UI typeface once at double size for high-density displays.
 constexpr int cell = 48, columns = 16, atlas_w = cell * columns, atlas_h = cell * 6;
 SDL_Texture* MakeFont(SDL_Renderer* r, std::array<int, 95>& advances) {
+#ifdef __APPLE__
+  return MakeMacFont(r, advances, cell, columns);
+#else
   HDC dc = CreateCompatibleDC(nullptr);
   if (!dc) return nullptr;
   BITMAPINFO info{};
@@ -124,6 +131,7 @@ SDL_Texture* MakeFont(SDL_Renderer* r, std::array<int, 95>& advances) {
   DeleteObject(bitmap);
   DeleteDC(dc);
   return texture;
+#endif
 }
 }  // namespace
 
@@ -316,8 +324,7 @@ void Controls::FinishPatch(Patterns& patterns, PalettePhases& phases) {
     return;
   }
   if (selection.path.empty()) return;
-  if (!saving_ && (_wcsicmp(selection.path.extension().c_str(), L".kml") == 0 ||
-                   _wcsicmp(selection.path.extension().c_str(), L".ewe") == 0)) {
+  if (!saving_ && (HasExtension(selection.path, ".kml") || HasExtension(selection.path, ".ewe"))) {
     scripts.LoadFile(selection.path);
     panel_ = Panel::Scripts;
     script_page_ = 0;
@@ -327,7 +334,7 @@ void Controls::FinishPatch(Patterns& patterns, PalettePhases& phases) {
                     : LoadPatch(selection.path, *this, patterns, phases);
   if (ok) {
     patch_path_ = std::move(selection.path);
-    if (_wcsicmp(patch_path_.extension().c_str(), L".pat") == 0) patch_path_.replace_extension(L".tripatch");
+    if (HasExtension(patch_path_, ".pat")) patch_path_.replace_extension(".tripatch");
   }
   patch_status_ = saving_ ? (ok ? "Patch saved" : "Could not save patch")
                           : (ok ? "Patch loaded" : "Could not read patch");

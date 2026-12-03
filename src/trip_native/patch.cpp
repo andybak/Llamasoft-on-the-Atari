@@ -2,11 +2,16 @@
 #include "controls.h"
 #include "atari_patterns.h"
 
+#ifdef __APPLE__
+#include "mac_ui.h"
+#include <sstream>
+#else
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <commdlg.h>
 #include <objbase.h>
+#endif
 #include <cmath>
 #include <fstream>
 #include <iomanip>
@@ -16,6 +21,12 @@
 namespace trip_native {
 namespace fs = std::filesystem;
 
+bool HasExtension(const fs::path& path, const char* extension) {
+  const auto utf8 = path.extension().u8string();
+  return SDL_strcasecmp(reinterpret_cast<const char*>(utf8.c_str()), extension) == 0;
+}
+
+#ifdef _WIN32
 std::future<PatchSelection> ChoosePatchFile(SDL_Window* window, bool save, fs::path initial) {
   auto hwnd = static_cast<HWND>(
       SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
@@ -38,6 +49,7 @@ std::future<PatchSelection> ChoosePatchFile(SDL_Window* window, bool save, fs::p
     return PatchSelection{accepted ? fs::path(name.c_str()) : fs::path{}, failed};
   });
 }
+#endif
 
 namespace {
 void WritePattern(std::ostream& out, const ExpandorPattern& patterns) {
@@ -154,10 +166,14 @@ bool ReadBank(std::istream& file, PatternBank<T>& bank, int version) {
 
 bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& patterns,
                const PalettePhases& phases) {
-  if (_wcsicmp(path.extension().c_str(), L".pat") == 0) return false;
+  if (HasExtension(path, ".pat")) return false;
+#ifdef __APPLE__
+  std::ostringstream out;
+#else
   wchar_t temporary[MAX_PATH];
   if (!GetTempFileNameW(path.parent_path().c_str(), L"tat", 0, temporary)) return false;
   std::ofstream out{fs::path(temporary)};
+#endif
   out.imbue(std::locale::classic());
   out << std::setprecision(std::numeric_limits<double>::max_digits10) << "Trip-A-Tron 10\n"
       << static_cast<int>(ui.effect) << ' ' << ui.mirror << ' ' << ui.delay_ticks << '\n'
@@ -176,15 +192,19 @@ bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& pattern
   WriteBank(out, static_cast<const DecayBank&>(patterns));
   WriteBank(out, static_cast<const ExpandorBank&>(patterns));
   WriteBank(out, static_cast<const LineBank&>(patterns));
+#ifdef __APPLE__
+  return out && WriteMacFile(path, out.str());
+#else
   out.close();
   if (out && MoveFileExW(temporary, path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
     return true;
   DeleteFileW(temporary);
   return false;
+#endif
 }
 
 bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, PalettePhases& phases) {
-  if (_wcsicmp(path.extension().c_str(), L".pat") == 0) {
+  if (HasExtension(path, ".pat")) {
     if (!LoadAtariPatterns(path, patterns)) return false;
     patterns.Clear();
     ui.ResetHistory();
