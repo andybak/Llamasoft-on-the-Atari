@@ -247,6 +247,12 @@ collection's Trip-A-Tron.
    **Paint** and **Rest** in 20 ms ticks. Changing a duration switches to timed mode. Zero rest paints
    continuously. Zero paint with a nonzero rest suppresses new patterns. The cycle display follows
    the gesture, and each stroke or loop pass starts on its first tick.
+
+   Click **Bank** in the Pattern strip to see the slots for the current pattern type. Click a
+   thumbnail to switch the live pattern, or use **[** and **]** while painting or looping.
+   **Duplicate** copies the current slot so you can edit a variation. **New blank** starts an
+   empty pattern. Click **Edit pattern** to work on the selected slot. Decay, Expandor and Line
+   each have 64 slots and remember their own selection. **Remove** renumbers the slots that follow.
 2. In **Expandor**, click **Add** to start a point at the centre, **Duplicate** to copy the
    selected point, or **Remove** to delete it. A pattern holds up to 16 points. Select a numbered
    tab below the grid and use the arrows to reach more points. Drag the hollow square to move the
@@ -290,9 +296,10 @@ collection's Trip-A-Tron.
    clears both the canvas and the recorded gesture. **F1** shows help, **F11** toggles fullscreen,
    and **Esc** quits.
 5. **Undo** and **Redo** in the editor header step through the last 64 edits. A slider or arrow drag counts as one edit. **Ctrl+Z** undoes and **Ctrl+Y** or **Ctrl+Shift+Z** redoes, including while a gesture loops. Opening a patch starts a fresh history.
-6. Open **Patch** in the bottom strip. **Save patch as** (**Ctrl+S**) stores all three patterns, the palette,
+6. Open **Patch** in the bottom strip. **Save patch as** (**Ctrl+S**) stores the three pattern banks and their selected slots, the palette,
    cycle settings, active pattern, symmetry selection, burst timing and smoothing delay in a named `.tripatch` file. **Open patch**
    (**Ctrl+O**) recalls them. A recorded gesture stays in the session, so you can audition patches with the same stroke.
+   Older patches open with their patterns in slot 1 of each bank.
 
 ### Kinder on eyes and ears
 

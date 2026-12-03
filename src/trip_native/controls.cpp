@@ -215,6 +215,7 @@ void Controls::EndEdit(const Patterns& patterns) {
 }
 
 void Controls::ResetHistory() {
+  bank_page_ = 0;
   active_range_ = 0;
   level_ = 0;
   point_ = 0;
@@ -241,6 +242,8 @@ void Controls::UndoRedo(Patterns& patterns, bool redo) {
   level_ = from.back().level;
   point_ = from.back().point;
   decay_cell_ = from.back().decay_cell;
+  if (panel_ == Panel::Bank)
+    bank_page_ = Patterns::Visit(patterns, effect, [](const auto& bank) { return bank.selected / 16; });
   if (panel_ == Panel::Levels && effect != Effect::Decay) panel_ = Panel::Pattern;
   if (panel_ == Panel::Rotation && effect == Effect::Line) panel_ = Panel::Pattern;
   from.pop_back();
@@ -249,6 +252,28 @@ void Controls::Select(Effect selected) {
   effect = selected;
   panel_ = Panel::Pattern;
   Release();
+}
+
+void Controls::SlotChanged(int selected) {
+  bank_page_ = selected / 16;
+  if (effect == Effect::Decay) {
+    level_ = 0;
+    decay_cell_ = {};
+  } else if (effect == Effect::Expandor) {
+    point_ = 0;
+  }
+  rotation_result_ = RotationResult::Applied;
+  Release();
+}
+
+void Controls::StepSlot(Patterns& patterns, int step) {
+  Patterns::Visit(patterns, effect, [&](auto& bank) {
+    const int next = bank.selected + step;
+    if (next >= 0 && next < bank.Count()) {
+      bank.SelectSlot(next);
+      SlotChanged(next);
+    }
+  });
 }
 void Controls::ToggleTiming() {
   panel_ = visible_ && panel_ == Panel::Timing ? Panel::None : Panel::Timing;
@@ -590,13 +615,117 @@ void Controls::PressRotation(float x, float y, Patterns& patterns) {
   if (Inside(x, y, RotationButton(start, row + 96, 1, 2))) panel_ = Panel::Pattern;
 }
 
+namespace {
+SDL_FRect BankAction(float x, int action) {
+  return {x + (action % 2) * 106, 75.f + (action / 2) * 35, 101, 30};
+}
+SDL_FRect BankTile(float x, int index) {
+  return {x + (index % 4) * 53, 154.f + (index % 16 / 4) * 41, 49, 37};
+}
+SDL_FRect BankPageButton(float x, int direction) { return {x + (direction > 0 ? 139 : 0), 328, 69, 28}; }
+}  // namespace
+
+void Controls::DrawSlot(const DecayPattern& pattern, SDL_FRect area, const PaletteColours& shown) {
+  // An overview only has a few hundred pixels, even for a bank of dense patterns.
+  const auto stride = std::max<std::size_t>(1, (pattern.decay.size() + 95) / 96);
+  for (std::size_t i = 0; i < pattern.decay.size(); i += stride) {
+    const auto& mark = pattern.decay[i];
+    Fill({area.x + (mark.dx + 9) * (area.w - 2) / 18, area.y + (mark.dy + 9) * (area.h - 2) / 18, 2, 2},
+         shown[mark.colour]);
+  }
+}
+
+void Controls::DrawSlot(const ExpandorPattern& pattern, SDL_FRect area, const PaletteColours& shown) {
+  for (const auto& point : pattern.expandor) {
+    const float x = area.x + area.w * (.5f + point.dx / 16), y = area.y + area.h * (.5f + point.dy / 16);
+    Line(x, y, std::clamp(x + point.vx * 2, area.x, area.x + area.w - 1),
+         std::clamp(y + point.vy * 2, area.y, area.y + area.h - 1), shown[point.colour]);
+    Fill({x, y, 2, 2}, shown[point.colour]);
+  }
+}
+
+void Controls::DrawSlot(const LineDefinition& pattern, SDL_FRect area, const PaletteColours& shown) {
+  const float step = area.w / 16;
+  for (int i = 0; i < 16; ++i) {
+    int colour = pattern.line.mask[i];
+    if (colour >= 0) Fill({area.x + i * step, area.y + area.h / 2 - 3, step, 6}, shown[colour]);
+  }
+}
+
+void Controls::DrawBank(const Patterns& patterns, const PaletteColours& shown) {
+  const float x = width_ - side + 20;
+  Patterns::Visit(patterns, effect, [&](const auto& bank) {
+    const int count = bank.Count(), pages = (count + 15) / 16;
+    const char* names[] = {"Decay", "Expandor", "Line"};
+    char label[48];
+    std::snprintf(label, sizeof(label), "%s    %d / %d", names[static_cast<int>(effect)], bank.selected + 1,
+                  count);
+    Text(x, 47, label, 16, ink);
+    const char* actions[] = {"New blank", "Duplicate", "Edit pattern", "Remove"};
+    for (int i = 0; i < 4; ++i) {
+      auto b = BankAction(x, i);
+      const bool enabled = i < 2 ? count < kPatternSlots : i == 2 || count > 1;
+      Fill(b, dock_bg);
+      Text(b.x + 8, b.y + 5, actions[i], 14, enabled ? ink : dim);
+    }
+    for (int i = bank_page_ * 16; i < std::min(count, (bank_page_ + 1) * 16); ++i) {
+      const auto b = BankTile(x, i);
+      const bool active = i == bank.selected;
+      Fill(b, active ? edge : dock_bg);
+      std::snprintf(label, sizeof(label), "%d", i + 1);
+      Text(b.x + 3, b.y, label, 11, active ? accent : muted);
+      DrawSlot(bank.At(i), {b.x + 4, b.y + 13, b.w - 8, b.h - 17}, shown);
+      if (active) Fill({b.x, b.y + b.h - 2, b.w, 2}, accent);
+    }
+    if (pages > 1) {
+      for (int direction : {-1, 1}) {
+        auto b = BankPageButton(x, direction);
+        Fill(b, dock_bg);
+        const int target = bank_page_ + direction;
+        Text(b.x + 8, b.y + 5, direction < 0 ? "Previous" : "Next", 13,
+             target >= 0 && target < pages ? ink : dim);
+      }
+      std::snprintf(label, sizeof(label), "%d / %d", bank_page_ + 1, pages);
+      Text(x + 89, 333, label, 13, muted);
+    }
+  });
+}
+
+void Controls::PressBank(float x, float y, Patterns& patterns) {
+  const float start = width_ - side + 20;
+  Patterns::Visit(patterns, effect, [&](auto& bank) {
+    const int count = bank.Count();
+    for (int i = bank_page_ * 16; i < std::min(count, (bank_page_ + 1) * 16); ++i) {
+      if (!Inside(x, y, BankTile(start, i)) || i == bank.selected) continue;
+      bank.SelectSlot(i);
+      SlotChanged(i);
+      return;
+    }
+    for (int i = 0; i < 4; ++i) {
+      if (!Inside(x, y, BankAction(start, i))) continue;
+      if (i == 2)
+        panel_ = Panel::Pattern;
+      else if (i == 3)
+        bank.RemoveSelected();
+      else
+        bank.Append(i == 1);
+      if (count != bank.Count()) SlotChanged(bank.selected);
+      return;
+    }
+    for (int direction : {-1, 1})
+      if (Inside(x, y, BankPageButton(start, direction)))
+        bank_page_ = std::clamp(bank_page_ + direction, 0, (count - 1) / 16);
+  });
+}
+
 void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const PaletteColours& shown) {
   const float left = width_ - side, x = left + 20;
   Fill({left, 0, side, height_ - dock}, panel_bg);
   Line(left, 0, left, height_ - dock, edge);
   const bool decay = effect == Effect::Decay;
   Text(x, 13,
-       panel_ == Panel::Rotation   ? "Rotate"
+       panel_ == Panel::Bank       ? "Bank"
+       : panel_ == Panel::Rotation ? "Rotate"
        : panel_ == Panel::Symmetry ? "Symmetry"
        : panel_ == Panel::Timing   ? "Timing"
        : panel_ == Panel::Levels   ? "Levels"
@@ -612,6 +741,10 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
   Line(width_ - 32, 22, width_ - 22, 32, muted);
   Line(width_ - 22, 22, width_ - 32, 32, muted);
   const auto g = Grid();
+  if (panel_ == Panel::Bank) {
+    DrawBank(patterns, shown);
+    return;
+  }
   if (panel_ == Panel::Symmetry) {
     DrawSymmetryPanel();
     return;
@@ -861,6 +994,14 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
     auto b = DockItem(i);
     if (i) Line(b.x, y + 10, b.x, y + dock - 10, edge);
     Text(b.x + 12, y + 7, labels[i], 12, muted);
+    if (i == Pattern) {
+      const float tx = b.x + b.w - 74;
+      char label[20];
+      const int selected = Patterns::Visit(patterns, effect, [](const auto& bank) { return bank.selected; });
+      std::snprintf(label, sizeof(label), "Bank  %02d", selected + 1);
+      Fill({tx, y + 3, 68, 21}, panel_ == Panel::Bank ? edge : field);
+      Text(tx + 5, y + 5, label, 12, panel_ == Panel::Bank ? accent : ink);
+    }
     if (i == Mirror) {
       const float tx = b.x + b.w - 37;
       Fill({tx, y + 3, 32, 21}, panel_ == Panel::Symmetry ? edge : field);
@@ -904,6 +1045,7 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
       Text(18, 40, "1 / 2 / 3   Pattern       L   Loop       M   Mirror", 14, muted);
       Text(18, 60, "B   Burst on/off       T   Timing       C   Cycle colours", 14, muted);
       Text(18, 80, "Space   Clear       Tab   Hide UI       F11   Fullscreen       Esc   Quit", 14, muted);
+      Text(18, 100, "[ / ]   Previous / next pattern in bank", 14, muted);
     }
   }
 }
@@ -921,7 +1063,13 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
     if (!Inside(x, y, b)) continue;
     switch (i) {
       case Pattern:
-        Select(x < b.x + .33f * b.w ? Effect::Decay : x < b.x + .74f * b.w ? Effect::Expandor : Effect::Line);
+        if (Inside(x, y, {b.x + b.w - 77, b.y, 77, 27})) {
+          bank_page_ = Patterns::Visit(patterns, effect, [](const auto& bank) { return bank.selected / 16; });
+          panel_ = panel_ == Panel::Bank ? Panel::Pattern : Panel::Bank;
+        } else
+          Select(x < b.x + .33f * b.w   ? Effect::Decay
+                 : x < b.x + .74f * b.w ? Effect::Expandor
+                                        : Effect::Line);
         break;
       case Palette:
         panel_ = panel_ == Panel::Palette ? Panel::None : Panel::Palette;
@@ -962,6 +1110,10 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   }
   if (panel_ == Panel::Rotation) {
     PressRotation(x, y, patterns);
+    return true;
+  }
+  if (panel_ == Panel::Bank) {
+    PressBank(x, y, patterns);
     return true;
   }
   if (panel_ == Panel::Timing) {

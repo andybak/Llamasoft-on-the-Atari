@@ -34,6 +34,7 @@ class Controls : public InstrumentSettings {
   void Move(float x, float y, Patterns& patterns);
   void Release() { drag_ = Drag::None; }
   void Select(Effect selected);
+  void StepSlot(Patterns& patterns, int step);
   void ToggleUI();
   void ToggleTiming();
   SDL_FRect Canvas() const;
@@ -52,7 +53,7 @@ class Controls : public InstrumentSettings {
   };
   std::optional<EditState> before_edit_;
   std::deque<EditState> undo_, redo_;
-  enum class Panel { None, Pattern, Palette, Files, Levels, Timing, Symmetry, Rotation };
+  enum class Panel { None, Pattern, Palette, Files, Levels, Timing, Symmetry, Rotation, Bank };
   enum class Drag {
     None,
     LineSlider,
@@ -75,6 +76,12 @@ class Controls : public InstrumentSettings {
   void PressLinePanel(float x, float y, Patterns& patterns);
   void AdjustLineSlider(float x, int nudge, LinePattern& line);
   void DrawPanel(const Patterns& patterns, const Gesture& gesture, const PaletteColours& shown);
+  void DrawBank(const Patterns& patterns, const PaletteColours& shown);
+  void PressBank(float x, float y, Patterns& patterns);
+  void SlotChanged(int selected);
+  void DrawSlot(const DecayPattern& pattern, SDL_FRect area, const PaletteColours& shown);
+  void DrawSlot(const ExpandorPattern& pattern, SDL_FRect area, const PaletteColours& shown);
+  void DrawSlot(const LineDefinition& pattern, SDL_FRect area, const PaletteColours& shown);
   void DrawTimingPanel(const Gesture& gesture);
   void DrawSymmetryPanel();
   void PressSymmetryPanel(float x, float y);
@@ -106,6 +113,7 @@ class Controls : public InstrumentSettings {
   int colour_ = 1, channel_ = 0, range_anchor_ = 1;
   int line_slot_ = 0, line_slider_ = 0;
   int point_ = 0, level_ = 0;
+  int bank_page_ = 0;
   SDL_Point rotation_pivot_{};
   SDL_Point decay_pivot_{};
   bool rotate_all_levels_ = true;

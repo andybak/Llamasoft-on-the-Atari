@@ -140,6 +140,10 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
             case SDLK_3:
               controls.Select(Effect::Line);
               break;
+            case SDLK_LEFTBRACKET:
+            case SDLK_RIGHTBRACKET:
+              controls.StepSlot(patterns, event.key.key == SDLK_RIGHTBRACKET ? 1 : -1);
+              break;
             case SDLK_M:
               controls.mirror = !controls.mirror;
               break;
