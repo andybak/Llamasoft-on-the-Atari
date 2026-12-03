@@ -1,4 +1,5 @@
 #include "controls.h"
+#include "atari_patterns.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -37,6 +38,9 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
   trip_native::Controls controls(renderer);
   trip_native::Gesture gesture;
   Patterns patterns;
+  if (const char* base = SDL_GetBasePath())
+    trip_native::LoadStartupPatterns(std::filesystem::path(std::u8string(base, base + SDL_strlen(base))),
+                                     patterns);
   std::vector<Mark> marks;
   constexpr double tick = trip_native::Gesture::tick;
   double next_emit = 0, previous = SDL_GetTicksNS() / 1e9;
@@ -89,7 +93,8 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
           return 0;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
-          if (event.button.button == SDL_BUTTON_RIGHT) controls.PickDecayMark(event.button.x, event.button.y);
+          if (event.button.button == SDL_BUTTON_RIGHT)
+            controls.PickDecayMark(event.button.x, event.button.y, patterns.decay_radius);
           if (event.button.button == SDL_BUTTON_LEFT &&
               !controls.Press(event.button.x, event.button.y, patterns, gesture, when, window)) {
             auto canvas = controls.Canvas();

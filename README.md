@@ -234,11 +234,10 @@ Trip-A-Tron's harshest flashing palettes are calmed into gentle pulses.
 
 Build the `tripatron` CMake target and launch `build\tripatron.exe`. This first part of the port runs
 directly on Windows and needs no Atari disk. It implements three pattern types from the manual's Pattern
-Edit chapter, each with a new example pattern. **Decay** adds successive levels and shifts the colours
+Edit chapter. With the collection's Atari data present, it opens the original demo banks automatically. **Decay** adds successive levels and shifts the colours
 of the earlier points. **Expandor** moves each point along its own velocity vector until its lifetime
 expires. **Line** repeats a colour mask from the cursor towards the centre of the canvas. Continuous painting starts a pattern every 20 ms. The window draws at its output resolution, with
-Expandor motion interpolated between steps. Original pattern banks and KML shows still run in the
-collection's Trip-A-Tron.
+Expandor motion interpolated between steps. The native player uses its own palette and gesture controls. The collection's Atari version also plays the original KML shows.
 
 1. Hold the left mouse button and move to paint. Release it and click **Loop last** (or press **L**).
    The gesture repeats at the speed you drew it. Paint another stroke to replace the loop.
@@ -247,6 +246,12 @@ collection's Trip-A-Tron.
    **Paint** and **Rest** in 20 ms ticks. Changing a duration switches to timed mode. Zero rest paints
    continuously. Zero paint with a nonzero rest suppresses new patterns. The cycle display follows
    the gesture, and each stroke or loop pass starts on its first tick.
+
+   The original demo has 30 Decay patterns, 60 Expandors and 16 Line masks. At startup the app
+   reads `DEMO.PAT` from the collection's `game/Trip-A-Tron/TRIP1.TOS` relative to the executable.
+   You can also put an extracted `DEMO.PAT` beside the executable or use **Patch → Open patch**
+   to import an Atari `.PAT`. Import replaces the three banks and keeps the current palette.
+   Without Atari data, the app starts with one native example per type.
 
    Click **Bank** in the Pattern strip to see the slots for the current pattern type. Click a
    thumbnail to switch the live pattern, or use **[** and **]** while painting or looping.

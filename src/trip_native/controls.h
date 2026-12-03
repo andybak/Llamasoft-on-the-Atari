@@ -30,7 +30,7 @@ class Controls : public InstrumentSettings {
   void Resize(float width, float height);
   void Draw(const Patterns& patterns, const Gesture& gesture, const PaletteColours& shown, bool fullscreen);
   bool Press(float x, float y, Patterns& patterns, Gesture& gesture, double now, SDL_Window* window);
-  void PickDecayMark(float x, float y);
+  void PickDecayMark(float x, float y, int radius);
   void Move(float x, float y, Patterns& patterns);
   void Release() { drag_ = Drag::None; }
   void Select(Effect selected);
@@ -91,8 +91,8 @@ class Controls : public InstrumentSettings {
   int StepSliderValue(float x, int nudge, int value, int lo, int hi) const;
   void AdjustTiming(float x, int nudge, bool rest);
   void DrawLevelThumbnail(const Patterns& patterns, int level, SDL_FRect bounds);
-  SDL_FPoint Origin(const MovingPoint& point) const;
-  SDL_FPoint Tip(const MovingPoint& point) const;
+  SDL_FPoint Origin(const MovingPoint& point, int radius) const;
+  SDL_FPoint Tip(const MovingPoint& point, int radius) const;
   SDL_FRect Grid() const;
   int SelectedDecayMark(const Patterns& patterns) const;
   SDL_FRect DockItem(int index) const;

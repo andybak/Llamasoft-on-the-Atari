@@ -41,6 +41,8 @@ $exe = Join-Path $repo "build\llamatron.exe"
 if (-not (Test-Path $exe)) { throw "$exe not found - build first" }
 $d2k = Join-Path $repo "build\d2k.exe"
 if (-not (Test-Path $d2k)) { throw "$d2k not found - build first" }
+$tripNative = Join-Path $repo "build\tripatron.exe"
+if (-not (Test-Path $tripNative)) { throw "$tripNative not found - build first" }
 $d2kCart = Join-Path $repo "Private\d2k\Defender 2000 (1996).jag"
 $d2kArt = Join-Path $repo "Private\d2k\d2k_art"
 
@@ -56,6 +58,7 @@ function Copy-D2k([string]$root) {
 function Copy-Licenses([string]$to) {
     New-Item -ItemType Directory -Force $to | Out-Null
     Copy-Item (Join-Path $repo "licenses\THIRD-PARTY-NOTICES.txt") $to
+    Copy-Item (Join-Path $repo "third_party\lhasa\COPYING.md") (Join-Path $to "LHASA-ISC.md")
     Copy-Item (Join-Path $repo "third_party\virtualjaguar\LICENSE") (Join-Path $to "VIRTUAL-JAGUAR-GPL-3.txt")
 }
 $version = (Select-String -Path (Join-Path $repo "CMakeLists.txt") -Pattern 'project\(Llamatron VERSION ([0-9.]+)').Matches[0].Groups[1].Value
@@ -121,7 +124,7 @@ function Copy-Extras([string]$to) {
 # Fresh folder, but keep userdata\ if it's already there (the owner's scores and settings).
 New-Item -ItemType Directory -Force $dist | Out-Null
 Get-ChildItem $dist | Where-Object { $_.Name -ne "userdata" } | Remove-Item -Recurse -Force
-Copy-Item $exe, $d2k $dist
+Copy-Item $exe, $d2k, $tripNative $dist
 Copy-Item (Join-Path $repo "res\README.txt") $dist
 Copy-Licenses (Join-Path $dist "licenses")
 Copy-Games (Join-Path $dist "game")
@@ -137,7 +140,7 @@ if ($Release) {
     $stage = Join-Path $out "stage\Llamasoft on the Atari"
     if (Test-Path (Split-Path $stage)) { Remove-Item -Recurse -Force (Split-Path $stage) }
     New-Item -ItemType Directory -Force $stage | Out-Null
-    Copy-Item $exe, $d2k, (Join-Path $repo "res\README.txt") $stage
+    Copy-Item $exe, $d2k, $tripNative, (Join-Path $repo "res\README.txt") $stage
     Copy-Licenses (Join-Path $stage "licenses")
     Copy-Games (Join-Path $stage "game")
     Copy-D2k $stage

@@ -24,6 +24,7 @@ add_subdirectory(third_party/SDL EXCLUDE_FROM_ALL)
 
 # Standalone native Trip-A-Tron instrument.
 add_executable(tripatron WIN32 src/trip_native/main.cpp src/trip_native/pattern.cpp src/trip_native/controls.cpp src/trip_native/patch.cpp src/trip_native/palette.cpp)
+target_sources(tripatron PRIVATE src/trip_native/atari_patterns.cpp third_party/lhasa/lh1_decoder.c)
 target_link_libraries(tripatron PRIVATE SDL3::SDL3-static gdi32 comdlg32 ole32)
 
 # Musashi 68000 core: its sources are copied to the build dir with our m68kconf.h over theirs, and the opcode

@@ -167,10 +167,11 @@ SDL_FRect Controls::Grid() const {
   return {width_ - side / 2 - size / 2, 80, size, size};
 }
 float Controls::SliderY() const { return Grid().y + Grid().h + 78; }
-void Controls::PickDecayMark(float x, float y) {
+void Controls::PickDecayMark(float x, float y, int radius) {
   const auto g = Grid();
   if (visible_ && panel_ == Panel::Pattern && effect == Effect::Decay && Inside(x, y, g))
-    decay_cell_ = {int((x - g.x) * 19 / g.w) - 9, int((y - g.y) * 19 / g.h) - 9};
+    decay_cell_ = {int((x - g.x) * (radius * 2 + 1) / g.w) - radius,
+                   int((y - g.y) * (radius * 2 + 1) / g.h) - radius};
 }
 int Controls::SelectedDecayMark(const Patterns& patterns) const {
   const auto& pts = patterns.decay;
@@ -183,14 +184,18 @@ SDL_FRect Controls::DockItem(int i) const {
   constexpr float bounds[] = {0, .25f, .44f, .58f, .72f, .86f, 1};
   return {width_ * bounds[i], height_ - dock, width_ * (bounds[i + 1] - bounds[i]), dock};
 }
-SDL_FPoint Controls::Origin(const MovingPoint& p) const {
-  auto g = Grid();
-  return {g.x + g.w * (.5f + p.dx / 14), g.y + g.h * (.5f + p.dy / 14)};
+// Leave room to grab the origin handle at the edge of large Atari patterns.
+static float OriginUnit(float grid_size, int radius) {
+  return std::min(grid_size / (2 * radius + 2), (grid_size - 12) / (2 * radius));
 }
-SDL_FPoint Controls::Tip(const MovingPoint& p) const {
-  auto a = Origin(p);
+SDL_FPoint Controls::Origin(const MovingPoint& p, int radius) const {
   auto g = Grid();
-  float scale = g.w / 13;
+  return {g.x + g.w / 2 + p.dx * OriginUnit(g.w, radius), g.y + g.h / 2 + p.dy * OriginUnit(g.h, radius)};
+}
+SDL_FPoint Controls::Tip(const MovingPoint& p, int radius) const {
+  auto a = Origin(p, radius);
+  auto g = Grid();
+  float scale = g.w / (2 * radius + 1);
   // Keep the arrowhead reachable when moving the start puts its endpoint off the grid.
   if (p.vx > 0) scale = std::min(scale, (g.x + g.w - 5 - a.x) / p.vx);
   if (p.vx < 0) scale = std::min(scale, (g.x + 5 - a.x) / p.vx);
@@ -307,12 +312,15 @@ void Controls::FinishPatch(Patterns& patterns, PalettePhases& phases) {
   if (selection.path.empty()) return;
   bool ok = saving_ ? SavePatch(selection.path, *this, patterns, phases)
                     : LoadPatch(selection.path, *this, patterns, phases);
-  if (ok) patch_path_ = std::move(selection.path);
+  if (ok) {
+    patch_path_ = std::move(selection.path);
+    if (_wcsicmp(patch_path_.extension().c_str(), L".pat") == 0) patch_path_.replace_extension(L".tripatch");
+  }
   patch_status_ = saving_ ? (ok ? "Patch saved" : "Could not save patch")
                           : (ok ? "Patch loaded" : "Could not read patch");
 }
 void Controls::DrawLevelThumbnail(const Patterns& patterns, int level, SDL_FRect bounds) {
-  const float unit = std::min(bounds.w, bounds.h) / 19;
+  const float unit = std::min(bounds.w, bounds.h) / (2 * patterns.decay_radius + 1);
   for (const auto& p : patterns.decay) {
     if (p.level != level) continue;
     SDL_FRect box{bounds.x + bounds.w / 2 + (p.dx - p.width / 2) * unit,
@@ -539,7 +547,8 @@ void Controls::DrawRotationTools(const Patterns& patterns) {
   const bool pivot_enabled = decay || rotation_target_ != RotationTarget::Velocities;
   if (pivot_enabled) {
     const auto pivot = decay ? decay_pivot_ : rotation_pivot_;
-    const float span = decay ? 19.f : 14.f;
+    const float span =
+        decay ? float(2 * patterns.decay_radius + 1) : g.w / OriginUnit(g.w, patterns.expandor_radius);
     const float px = g.x + g.w * (.5f + pivot.x / span);
     const float py = g.y + g.h * (.5f + pivot.y / span);
     Line(px - 6, py, px + 6, py, ink);
@@ -588,12 +597,14 @@ void Controls::PressRotation(float x, float y, Patterns& patterns) {
     if (Inside(x, y, RotationButton(start, row + 22, i, 4))) rotation_step_ = 1 << i;
   const bool pivot_enabled = decay || rotation_target_ != RotationTarget::Velocities;
   auto& pivot = decay ? decay_pivot_ : rotation_pivot_;
+  const int radius = decay ? patterns.decay_radius : patterns.expandor_radius;
   if (Inside(x, y, g) && pivot_enabled) {
     if (decay) {
-      pivot = {int((x - g.x) * 19 / g.w) - 9, int((y - g.y) * 19 / g.h) - 9};
+      pivot = {int((x - g.x) * (radius * 2 + 1) / g.w) - radius,
+               int((y - g.y) * (radius * 2 + 1) / g.h) - radius};
     } else {
-      pivot.x = std::clamp(int(std::lround(((x - g.x) / g.w - .5f) * 14)), -6, 6);
-      pivot.y = std::clamp(int(std::lround(((y - g.y) / g.h - .5f) * 14)), -6, 6);
+      pivot.x = std::clamp(int(std::lround((x - g.x - g.w / 2) / OriginUnit(g.w, radius))), -radius, radius);
+      pivot.y = std::clamp(int(std::lround((y - g.y - g.h / 2) / OriginUnit(g.h, radius))), -radius, radius);
     }
   }
   for (int i = 0; i < 2; ++i) {
@@ -630,14 +641,16 @@ void Controls::DrawSlot(const DecayPattern& pattern, SDL_FRect area, const Palet
   const auto stride = std::max<std::size_t>(1, (pattern.decay.size() + 95) / 96);
   for (std::size_t i = 0; i < pattern.decay.size(); i += stride) {
     const auto& mark = pattern.decay[i];
-    Fill({area.x + (mark.dx + 9) * (area.w - 2) / 18, area.y + (mark.dy + 9) * (area.h - 2) / 18, 2, 2},
+    Fill({area.x + (mark.dx + pattern.decay_radius) * (area.w - 2) / (2 * pattern.decay_radius),
+          area.y + (mark.dy + pattern.decay_radius) * (area.h - 2) / (2 * pattern.decay_radius), 2, 2},
          shown[mark.colour]);
   }
 }
 
 void Controls::DrawSlot(const ExpandorPattern& pattern, SDL_FRect area, const PaletteColours& shown) {
   for (const auto& point : pattern.expandor) {
-    const float x = area.x + area.w * (.5f + point.dx / 16), y = area.y + area.h * (.5f + point.dy / 16);
+    const float x = area.x + area.w * (.5f + point.dx / (2 * pattern.expandor_radius + 4)),
+                y = area.y + area.h * (.5f + point.dy / (2 * pattern.expandor_radius + 4));
     Line(x, y, std::clamp(x + point.vx * 2, area.x, area.x + area.w - 1),
          std::clamp(y + point.vy * 2, area.y, area.y + area.h - 1), shown[point.colour]);
     Fill({x, y, 2, 2}, shown[point.colour]);
@@ -859,8 +872,10 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
   }
   Fill(g, field);
   const float cx = g.x + g.w / 2, cy = g.y + g.h / 2;
-  const int divisions = decay ? 19 : panel_ == Panel::Rotation ? 14 : 8;
-  for (int i = 0; i <= divisions; ++i) {
+  const int divisions = decay                       ? 2 * patterns.decay_radius + 1
+                        : panel_ == Panel::Rotation ? 2 * patterns.expandor_radius + 2
+                                                    : 8;
+  for (int i = 0; i <= divisions; i += std::max(1, divisions / 25)) {
     float t = float(i) / divisions;
     Line(g.x + t * g.w, g.y, g.x + t * g.w, g.y + g.h, dock_bg);
     Line(g.x, g.y + t * g.h, g.x + g.w, g.y + t * g.h, dock_bg);
@@ -871,7 +886,8 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
     for (int offset = 1; offset <= point_count; ++offset) {
       // Draw the selected handles last so a duplicate can be dragged away from its source.
       const int i = (point_ + offset) % point_count;
-      auto a = Origin(patterns.expandor[i]), b = Tip(patterns.expandor[i]);
+      auto a = Origin(patterns.expandor[i], patterns.expandor_radius),
+           b = Tip(patterns.expandor[i], patterns.expandor_radius);
       const auto c = points[i % 4];
       Line(a.x, a.y, b.x, b.y, c);
       Fill({a.x - 4, a.y - 4, 8, 8}, c);
@@ -885,7 +901,7 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
       if (len > 1) Dot(renderer_, b.x, b.y, i == point_ ? 5 : 4, c);
     }
   } else {
-    const float unit = g.w / 19;
+    const float unit = g.w / (2 * patterns.decay_radius + 1);
     for (const auto& p : patterns.decay) {
       if (panel_ == Panel::Rotation ? (!rotate_all_levels_ && p.level != level_) : p.level > level_) continue;
       SDL_FRect box{cx + (p.dx - p.width / 2) * unit, cy + (p.dy - p.height / 2) * unit, p.width * unit,
@@ -1236,7 +1252,7 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
     Move(x, y, patterns);
   } else if (Inside(x, y, g)) {
     if (decay) {
-      PickDecayMark(x, y);
+      PickDecayMark(x, y, patterns.decay_radius);
       const int mark = SelectedDecayMark(patterns);
       if (mark >= 0)
         patterns.decay.erase(patterns.decay.begin() + mark);
@@ -1251,7 +1267,8 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
         const int i = (first + offset) % point_count;
         const auto& point = patterns.expandor[i];
         for (auto handle : {Drag::Origin, Drag::Vector}) {
-          const auto at = handle == Drag::Vector ? Tip(point) : Origin(point);
+          const auto at = handle == Drag::Vector ? Tip(point, patterns.expandor_radius)
+                                                 : Origin(point, patterns.expandor_radius);
           float distance = std::hypot(at.x - x, at.y - y);
           if (distance < nearest) {
             nearest = distance;
@@ -1298,15 +1315,19 @@ void Controls::Move(float x, float y, Patterns& patterns) {
     patterns.expandor_lifetime = 1 + int(std::round(t * (Patterns::kMaxExpandorLifetime - 1)));
   } else if (drag_ == Drag::Origin) {
     const auto g = Grid();
+    const int radius = patterns.expandor_radius;
     auto& p = patterns.expandor[point_];
-    p.dx = std::clamp(((x + grab_.x - g.x) / g.w - .5f) * 14, -6.f, 6.f);
-    p.dy = std::clamp(((y + grab_.y - g.y) / g.h - .5f) * 14, -6.f, 6.f);
+    p.dx = std::clamp((x + grab_.x - g.x - g.w / 2) / OriginUnit(g.w, radius), -float(radius), float(radius));
+    p.dy = std::clamp((y + grab_.y - g.y - g.h / 2) / OriginUnit(g.h, radius), -float(radius), float(radius));
   } else if (drag_ == Drag::Vector) {
     auto g = Grid();
+    const int radius = patterns.expandor_radius;
     auto& p = patterns.expandor[point_];
-    auto origin = Origin(p);
-    p.vx = (std::clamp(x + grab_.x, g.x + 5, g.x + g.w - 5) - origin.x) * 13 / g.w;
-    p.vy = (std::clamp(y + grab_.y, g.y + 5, g.y + g.h - 5) - origin.y) * 13 / g.h;
+    auto origin = Origin(p, radius);
+    p.vx = std::clamp((std::clamp(x + grab_.x, g.x + 5, g.x + g.w - 5) - origin.x) * (radius * 2 + 1) / g.w,
+                      -13.f, 13.f);
+    p.vy = std::clamp((std::clamp(y + grab_.y, g.y + 5, g.y + g.h - 5) - origin.y) * (radius * 2 + 1) / g.h,
+                      -13.f, 13.f);
   }
 }
 }  // namespace trip_native

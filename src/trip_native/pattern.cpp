@@ -35,13 +35,15 @@ int DecayCell(float coordinate) { return static_cast<int>(std::floor(double(coor
 RotationResult DecayPattern::RotateDecay(int sixteenths, int pivot_x, int pivot_y, std::optional<int> level) {
   Rotation rotation(sixteenths);
   auto rotated = decay;
-  std::array<std::array<bool, 19 * 19>, kMaxDecayLevels> occupied{};
+  const int span = decay_radius * 2 + 1;
+  std::vector<bool> occupied(decay_levels * span * span);
   for (auto& mark : rotated) {
     if (level && mark.level != *level) continue;
-    if (!rotation.Apply(mark.dx, mark.dy, pivot_x, pivot_y, 9)) return RotationResult::OutsideGrid;
-    auto& cell = occupied[mark.level][(DecayCell(mark.dy) + 9) * 19 + DecayCell(mark.dx) + 9];
-    if (cell) return RotationResult::SharedCell;
-    cell = true;
+    if (!rotation.Apply(mark.dx, mark.dy, pivot_x, pivot_y, decay_radius)) return RotationResult::OutsideGrid;
+    const int cell =
+        (mark.level * span + DecayCell(mark.dy) + decay_radius) * span + DecayCell(mark.dx) + decay_radius;
+    if (occupied[cell]) return RotationResult::SharedCell;
+    occupied[cell] = true;
   }
   decay.swap(rotated);
   return RotationResult::Applied;
@@ -51,7 +53,8 @@ bool ExpandorPattern::RotateExpandor(int sixteenths, RotationTarget target, int 
   Rotation rotation(sixteenths);
   auto rotated = expandor;
   for (auto& point : rotated) {
-    if (target != RotationTarget::Velocities && !rotation.Apply(point.dx, point.dy, pivot_x, pivot_y, 6))
+    if (target != RotationTarget::Velocities &&
+        !rotation.Apply(point.dx, point.dy, pivot_x, pivot_y, expandor_radius))
       return false;
     if (target != RotationTarget::Positions && !rotation.Apply(point.vx, point.vy, 0, 0, 13)) return false;
   }
@@ -128,8 +131,8 @@ void Patterns::Sample(double now, std::vector<Mark>& marks, float canvas_width, 
       // at the display rate and hold the last position for its full smoothing delay.
       const float step = std::min(static_cast<float>(age), static_cast<float>(expandor_lifetime));
       for (const auto& point : expandor) {
-        marks.push_back({trace.x, trace.y, point.dx + point.vx * step, point.dy + point.vy * step, 2, 2,
-                         (point.colour - stage) & 15});
+        marks.push_back({trace.x, trace.y, point.dx + point.vx * step, point.dy + point.vy * step,
+                         point.width, point.height, (point.colour - stage) & 15});
       }
     }
   }

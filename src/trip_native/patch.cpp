@@ -1,5 +1,6 @@
 #include "patch.h"
 #include "controls.h"
+#include "atari_patterns.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -26,7 +27,8 @@ std::future<PatchSelection> ChoosePatchFile(SDL_Window* window, bool save, fs::p
     dialog.hwndOwner = hwnd;
     dialog.lpstrFile = name.data();
     dialog.nMaxFile = static_cast<DWORD>(name.size());
-    dialog.lpstrFilter = L"Trip-A-Tron patches (*.tripatch)\0*.tripatch\0All files\0*.*\0";
+    dialog.lpstrFilter = save ? L"Trip-A-Tron patches (*.tripatch)\0*.tripatch\0"
+                              : L"Trip-A-Tron patches and Atari banks\0*.tripatch;*.pat\0All files\0*.*\0";
     dialog.lpstrDefExt = L"tripatch";
     dialog.Flags =
         OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
@@ -41,7 +43,9 @@ namespace {
 void WritePattern(std::ostream& out, const ExpandorPattern& patterns) {
   out << patterns.expandor_lifetime << ' ' << patterns.expandor.size() << '\n';
   for (auto p : patterns.expandor)
-    out << p.dx << ' ' << p.dy << ' ' << p.vx << ' ' << p.vy << ' ' << p.colour << '\n';
+    out << p.dx << ' ' << p.dy << ' ' << p.vx << ' ' << p.vy << ' ' << p.colour << ' ' << p.width << ' '
+        << p.height << '\n';
+  out << patterns.expandor_radius << '\n';
 }
 
 bool ReadPattern(std::istream& file, ExpandorPattern& loaded, int version) {
@@ -55,10 +59,19 @@ bool ReadPattern(std::istream& file, ExpandorPattern& loaded, int version) {
   }
   for (auto& p : loaded.expandor) {
     if (!(file >> p.dx >> p.dy >> p.vx >> p.vy >> p.colour) ||
-        !(std::abs(p.dx) <= 6 && std::abs(p.dy) <= 6 && std::abs(p.vx) <= 13 && std::abs(p.vy) <= 13) ||
+        !(std::abs(p.dx) <= kMaxPatternRadius && std::abs(p.dy) <= kMaxPatternRadius &&
+          std::abs(p.vx) <= 13 && std::abs(p.vy) <= 13) ||
         p.colour < 0 || p.colour > 15)
       return false;
+    if (version >= 10 && (!(file >> p.width >> p.height) ||
+                          !(p.width >= 1 && p.width <= 8 && p.height >= 1 && p.height <= 100)))
+      return false;
   }
+  if (version >= 10 && (!(file >> loaded.expandor_radius) || loaded.expandor_radius < 6 ||
+                        loaded.expandor_radius > kMaxPatternRadius))
+    return false;
+  for (const auto& p : loaded.expandor)
+    if (std::abs(p.dx) > loaded.expandor_radius || std::abs(p.dy) > loaded.expandor_radius) return false;
   return true;
 }
 
@@ -67,6 +80,7 @@ void WritePattern(std::ostream& out, const DecayPattern& patterns) {
   for (auto p : patterns.decay)
     out << p.level << ' ' << p.dx << ' ' << p.dy << ' ' << p.width << ' ' << p.height << ' ' << p.colour
         << '\n';
+  out << patterns.decay_radius << '\n';
 }
 
 bool ReadPattern(std::istream& file, DecayPattern& loaded, int version) {
@@ -74,16 +88,25 @@ bool ReadPattern(std::istream& file, DecayPattern& loaded, int version) {
                        loaded.decay_levels > Patterns::kMaxDecayLevels))
     return false;
   int count;
-  if (!(file >> count) || count < 0 || count > 19 * 19 * loaded.decay_levels) return false;
+  if (!(file >> count) || count < 0) return false;
+  const int max_span = version >= 10 ? 2 * kMaxPatternRadius + 1 : 19;
+  if (count > max_span * max_span * loaded.decay_levels) return false;
   loaded.decay.resize(count);
   for (auto& p : loaded.decay) {
     if (!(file >> p.level >> p.dx >> p.dy >> p.width >> p.height >> p.colour) || p.level < 0 ||
         p.level >= loaded.decay_levels ||
-        !(std::abs(p.dx) <= 9 && std::abs(p.dy) <= 9 && p.width > 0 && p.width <= 8 && p.height > 0 &&
-          p.height <= 100) ||
+        !(std::abs(p.dx) <= kMaxPatternRadius && std::abs(p.dy) <= kMaxPatternRadius && p.width > 0 &&
+          p.width <= 8 && p.height > 0 && p.height <= 100) ||
         p.colour < 0 || p.colour > 15)
       return false;
   }
+  if (version >= 10 &&
+      (!(file >> loaded.decay_radius) || loaded.decay_radius < 9 || loaded.decay_radius > kMaxPatternRadius))
+    return false;
+  const int span = loaded.decay_radius * 2 + 1;
+  if (count > span * span * loaded.decay_levels) return false;
+  for (const auto& p : loaded.decay)
+    if (std::abs(p.dx) > loaded.decay_radius || std::abs(p.dy) > loaded.decay_radius) return false;
   return true;
 }
 
@@ -131,11 +154,12 @@ bool ReadBank(std::istream& file, PatternBank<T>& bank, int version) {
 
 bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& patterns,
                const PalettePhases& phases) {
+  if (_wcsicmp(path.extension().c_str(), L".pat") == 0) return false;
   wchar_t temporary[MAX_PATH];
   if (!GetTempFileNameW(path.parent_path().c_str(), L"tat", 0, temporary)) return false;
   std::ofstream out{fs::path(temporary)};
   out.imbue(std::locale::classic());
-  out << std::setprecision(std::numeric_limits<double>::max_digits10) << "Trip-A-Tron 9\n"
+  out << std::setprecision(std::numeric_limits<double>::max_digits10) << "Trip-A-Tron 10\n"
       << static_cast<int>(ui.effect) << ' ' << ui.mirror << ' ' << ui.delay_ticks << '\n'
       << ui.cycle << '\n';
   for (std::size_t i = 0; i < ui.palette.ranges.size(); ++i) {
@@ -160,6 +184,12 @@ bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& pattern
 }
 
 bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, PalettePhases& phases) {
+  if (_wcsicmp(path.extension().c_str(), L".pat") == 0) {
+    if (!LoadAtariPatterns(path, patterns)) return false;
+    patterns.Clear();
+    ui.ResetHistory();
+    return true;
+  }
   std::error_code ec;
   if (fs::file_size(path, ec) > 64 * 1024 * 1024 || ec) return false;
   std::ifstream file(path);
@@ -170,7 +200,7 @@ bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, PalettePh
   PalettePhases new_phases{};
   PaletteSettings palette;
   if (!(file >> magic >> version >> effect >> mirror >> delay) || magic != "Trip-A-Tron" || version < 1 ||
-      version > 9 || effect < 0 || effect > (version < 4 ? 1 : 2) || delay < 1 || delay > 12)
+      version > 10 || effect < 0 || effect > (version < 4 ? 1 : 2) || delay < 1 || delay > 12)
     return false;
   if (version >= 5 && !(file >> cycle)) return false;
   const std::size_t range_count = version >= 5 ? palette.ranges.size() : 1;

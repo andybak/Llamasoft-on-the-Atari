@@ -31,6 +31,7 @@ struct MovingPoint {
   bool operator==(const MovingPoint&) const = default;
   float dx, dy, vx, vy;
   int colour;
+  float width = 2, height = 2;
 };
 
 enum class RotationTarget { Positions, Velocities, Both };
@@ -46,7 +47,10 @@ struct Mark {
   int colour;
 };
 
+constexpr int kMaxPatternRadius = 128;
+
 struct DecayPattern {
+  int decay_radius = 9;
   bool operator==(const DecayPattern&) const = default;
   std::vector<DecayPoint> decay = {
       {0, 0, 0, 2, 2, 15},  {1, -2, 0, 2, 1, 14},  {1, 2, 0, 2, 1, 14}, {2, 0, -3, 1, 3, 13},
@@ -65,6 +69,7 @@ struct DecayPattern {
 };
 
 struct ExpandorPattern {
+  int expandor_radius = 6;
   bool operator==(const ExpandorPattern&) const = default;
   static constexpr int kMaxExpandorLifetime = 32;
   int expandor_lifetime = 10;  // Velocity steps after the initial plot.
