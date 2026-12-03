@@ -72,15 +72,17 @@ class Controls : public InstrumentSettings {
   struct EditState {
     PatternDefinitions patterns;
     InstrumentSettings settings;
+    int level;
   };
   std::optional<EditState> before_edit_;
   std::deque<EditState> undo_, redo_;
-  enum class Panel { None, Pattern, Palette, Files };
+  enum class Panel { None, Pattern, Palette, Files, Levels };
   enum class Drag { None, MarkWidth, MarkHeight, Origin, Vector, Lifetime, Delay, Channel, Range, Speed };
   void Text(float x, float y, const char* value, float size, SDL_Color colour);
   void Fill(SDL_FRect rect, SDL_Color colour);
   void Line(float x, float y, float end_x, float end_y, SDL_Color colour);
   void DrawPanel(const Patterns& patterns, int phase);
+  void DrawLevelThumbnail(const Patterns& patterns, int level, SDL_FRect bounds);
   SDL_FPoint Origin(const MovingPoint& point) const;
   SDL_FPoint Tip(const MovingPoint& point) const;
   SDL_FRect Grid() const;

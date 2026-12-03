@@ -34,7 +34,10 @@ struct PatternDefinitions {
       {2, 0, 3, 1, 3, 13},  {3, -4, -4, 2, 2, 12}, {3, 4, 4, 2, 2, 12}, {4, 4, -4, 2, 2, 11},
       {4, -4, 4, 2, 2, 11}, {5, -8, 0, 3, 1, 10},  {5, 8, 0, 3, 1, 10},
   };
-  static constexpr int kDecayLevels = 6;
+  static constexpr int kMaxDecayLevels = 16;
+  int decay_levels = 6;
+  bool InsertDecayLevel(int after, bool duplicate);
+  bool RemoveDecayLevel(int level);
   static constexpr int kMaxExpandorLifetime = 32;
   int expandor_lifetime = 10;  // Velocity steps after the initial plot.
   std::array<MovingPoint, 4> expandor = {{

@@ -42,7 +42,7 @@ bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& pattern
   if (!GetTempFileNameW(path.parent_path().c_str(), L"tat", 0, temporary)) return false;
   std::ofstream out{fs::path(temporary)};
   out.imbue(std::locale::classic());
-  out << std::setprecision(std::numeric_limits<double>::max_digits10) << "Trip-A-Tron 2\n"
+  out << std::setprecision(std::numeric_limits<double>::max_digits10) << "Trip-A-Tron 3\n"
       << (ui.effect == Effect::Expandor) << ' ' << ui.mirror << ' ' << ui.delay_ticks << '\n'
       << ui.palette.first << ' ' << ui.palette.last << ' ' << ui.palette.speed << ' ' << ui.direction << ' '
       << ui.cycle << ' ' << std::fmod(phase, ui.palette.Length()) << '\n';
@@ -50,7 +50,7 @@ bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& pattern
   out << patterns.expandor_lifetime << '\n';
   for (auto p : patterns.expandor)
     out << p.dx << ' ' << p.dy << ' ' << p.vx << ' ' << p.vy << ' ' << p.colour << '\n';
-  out << patterns.decay.size() << '\n';
+  out << patterns.decay_levels << ' ' << patterns.decay.size() << '\n';
   for (auto p : patterns.decay)
     out << p.level << ' ' << p.dx << ' ' << p.dy << ' ' << p.width << ' ' << p.height << ' ' << p.colour
         << '\n';
@@ -63,7 +63,7 @@ bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& pattern
 
 bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, double& phase) {
   std::error_code ec;
-  if (fs::file_size(path, ec) > 512 * 1024 || ec) return false;
+  if (fs::file_size(path, ec) > 1024 * 1024 || ec) return false;
   std::ifstream file(path);
   file.imbue(std::locale::classic());
   std::string magic;
@@ -71,7 +71,7 @@ bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, double& p
   bool expandor, mirror, cycle;
   double new_phase;
   PaletteSettings palette;
-  if (!(file >> magic >> version) || magic != "Trip-A-Tron" || (version != 1 && version != 2) ||
+  if (!(file >> magic >> version) || magic != "Trip-A-Tron" || (version < 1 || version > 3) ||
       !(file >> expandor >> mirror >> delay >> palette.first >> palette.last >> palette.speed >> direction >>
         cycle >> new_phase) ||
       delay < 1 || delay > 12 || palette.first < 1 || palette.last > 15 || palette.first > palette.last ||
@@ -84,7 +84,7 @@ bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, double& p
     c = {Uint8(r), Uint8(g), Uint8(b), 255};
   }
   Patterns loaded;
-  if (version == 2 && (!(file >> loaded.expandor_lifetime) || loaded.expandor_lifetime < 1 ||
+  if (version >= 2 && (!(file >> loaded.expandor_lifetime) || loaded.expandor_lifetime < 1 ||
                        loaded.expandor_lifetime > Patterns::kMaxExpandorLifetime))
     return false;
   for (auto& p : loaded.expandor) {
@@ -93,12 +93,15 @@ bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, double& p
         p.colour < 0 || p.colour > 15)
       return false;
   }
+  if (version >= 3 && (!(file >> loaded.decay_levels) || loaded.decay_levels < 1 ||
+                       loaded.decay_levels > Patterns::kMaxDecayLevels))
+    return false;
   int count;
-  if (!(file >> count) || count < 0 || count > 19 * 19 * Patterns::kDecayLevels) return false;
+  if (!(file >> count) || count < 0 || count > 19 * 19 * loaded.decay_levels) return false;
   loaded.decay.resize(count);
   for (auto& p : loaded.decay) {
     if (!(file >> p.level >> p.dx >> p.dy >> p.width >> p.height >> p.colour) || p.level < 0 ||
-        p.level >= Patterns::kDecayLevels ||
+        p.level >= loaded.decay_levels ||
         !(std::abs(p.dx) <= 9 && std::abs(p.dy) <= 9 && p.width > 0 && p.width <= 8 && p.height > 0 &&
           p.height <= 100) ||
         p.colour < 0 || p.colour > 15)

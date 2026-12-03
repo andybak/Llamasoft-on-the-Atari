@@ -153,7 +153,7 @@ bool PaletteSettings::operator==(const PaletteSettings& other) const {
 
 void Controls::BeginEdit(const Patterns& patterns) {
   EndEdit(patterns);
-  before_edit_.emplace(EditState{patterns, *this});
+  before_edit_.emplace(EditState{patterns, *this, level_});
 }
 
 void Controls::EndEdit(const Patterns& patterns) {
@@ -168,6 +168,7 @@ void Controls::EndEdit(const Patterns& patterns) {
 }
 
 void Controls::ResetHistory() {
+  level_ = 0;
   Release();
   before_edit_.reset();
   undo_.clear();
@@ -179,9 +180,11 @@ void Controls::UndoRedo(Patterns& patterns, bool redo) {
   auto& from = redo ? redo_ : undo_;
   if (from.empty()) return;
   auto& to = redo ? undo_ : redo_;
-  to.push_back({patterns, *this});
+  to.push_back({patterns, *this, level_});
   static_cast<PatternDefinitions&>(patterns) = std::move(from.back().patterns);
   static_cast<InstrumentSettings&>(*this) = std::move(from.back().settings);
+  level_ = from.back().level;
+  if (panel_ == Panel::Levels && effect != Effect::Decay) panel_ = Panel::Pattern;
   from.pop_back();
 }
 void Controls::Select(Effect selected) {
@@ -218,22 +221,57 @@ void Controls::FinishPatch(Patterns& patterns, double& phase) {
   patch_status_ = saving_ ? (ok ? "Patch saved" : "Could not save patch")
                           : (ok ? "Patch loaded" : "Could not read patch");
 }
+void Controls::DrawLevelThumbnail(const Patterns& patterns, int level, SDL_FRect bounds) {
+  const float unit = std::min(bounds.w, bounds.h) / 19;
+  for (const auto& p : patterns.decay) {
+    if (p.level != level) continue;
+    SDL_FRect box{bounds.x + bounds.w / 2 + (p.dx - p.width / 2) * unit,
+                  bounds.y + bounds.h / 2 + (p.dy - p.height / 2) * unit, std::max(1.f, p.width * unit),
+                  std::max(1.f, p.height * unit)},
+        clipped;
+    if (SDL_GetRectIntersectionFloat(&bounds, &box, &clipped)) Fill(clipped, palette.colours[p.colour]);
+  }
+}
 void Controls::DrawPanel(const Patterns& patterns, int phase) {
   const float left = width_ - side, x = left + 20;
   Fill({left, 0, side, height_ - dock}, panel_bg);
   Line(left, 0, left, height_ - dock, edge);
   const bool decay = effect == Effect::Decay;
   Text(x, 13,
-       panel_ == Panel::Files     ? "Patches"
+       panel_ == Panel::Levels    ? "Levels"
+       : panel_ == Panel::Files   ? "Patches"
        : panel_ == Panel::Palette ? "Palette"
        : decay                    ? "Decay"
                                   : "Expandor",
        23, ink);
+  if (decay && panel_ == Panel::Pattern) Text(left + 79, 18, "Levels", 13, accent);
   Text(width_ - 123, 18, "Undo", 13, undo_.empty() ? dim : ink);
   Text(width_ - 83, 18, "Redo", 13, redo_.empty() ? dim : ink);
   Line(width_ - 32, 22, width_ - 22, 32, muted);
   Line(width_ - 22, 22, width_ - 32, 32, muted);
   const auto g = Grid();
+  if (panel_ == Panel::Levels) {
+    char label[32];
+    std::snprintf(label, sizeof(label), "Decay level %d of %d", level_ + 1, patterns.decay_levels);
+    Text(x, 51, label, 14, muted);
+    for (int i = 0; i < patterns.decay_levels; ++i) {
+      const float tx = x + (i % 4) * 53, ty = 82 + (i / 4) * 41;
+      Fill({tx, ty, 49, 37}, i == level_ ? edge : dock_bg);
+      std::snprintf(label, sizeof(label), "%d", i + 1);
+      Text(tx + 3, ty + 1, label, 11, muted);
+      DrawLevelThumbnail(patterns, i, {tx + 11, ty + 3, 35, 31});
+      if (i == level_) Fill({tx, ty + 35, 49, 2}, accent);
+    }
+    const bool room = patterns.decay_levels < Patterns::kMaxDecayLevels;
+    const char* actions[] = {"Insert blank", "Duplicate", "Remove", "Edit marks"};
+    for (int i = 0; i < 4; ++i) {
+      const float tx = x + (i % 2) * 106, ty = 256 + (i / 2) * 42;
+      Fill({tx, ty, 101, 35}, dock_bg);
+      const bool enabled = i < 2 ? room : i == 2 ? patterns.decay_levels > 1 : true;
+      Text(tx + 10, ty + 7, actions[i], 15, enabled ? ink : dim);
+    }
+    return;
+  }
   if (panel_ == Panel::Files) {
     Text(x, 54, "Save both patterns and their settings", 12, muted);
     Fill({x, 87, side - 40, 38}, dock_bg);
@@ -329,15 +367,15 @@ void Controls::DrawPanel(const Patterns& patterns, int phase) {
       SDL_RenderRect(renderer_, &cell);
     }
   }
-  const int count = decay ? Patterns::kDecayLevels : 4;
+  const int first = decay ? level_ / 6 * 6 : 0;
+  const int count = decay ? std::min(6, patterns.decay_levels - first) : 4;
   const float tabw = g.w / count, ty = g.y + g.h + 8;
   for (int i = 0; i < count; ++i) {
-    const bool selected = i == (decay ? level_ : point_);
+    const bool selected = first + i == (decay ? level_ : point_);
     const float tx = g.x + tabw * i;
     Fill({tx, ty, tabw - 2, 26}, selected ? edge : dock_bg);
     if (decay) {
-      for (auto p : patterns.decay)
-        if (p.level == i) Fill({tx + tabw / 2 + p.dx, ty + 13 + p.dy, 2, 2}, selected ? accent : muted);
+      DrawLevelThumbnail(patterns, first + i, {tx + 2, ty + 2, tabw - 6, 21});
     } else {
       Dot(renderer_, tx + tabw / 2, ty + 13, 4, points[i]);
     }
@@ -468,6 +506,23 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
     panel_ = Panel::None;
     return true;
   }
+  if (panel_ == Panel::Pattern && effect == Effect::Decay && Inside(x, y, {left + 74, 8, 42, 35})) {
+    panel_ = Panel::Levels;
+    return true;
+  }
+  if (panel_ == Panel::Levels) {
+    const float start = left + 20;
+    for (int i = 0; i < patterns.decay_levels; ++i) {
+      if (Inside(x, y, {start + (i % 4) * 53, 82.f + (i / 4) * 41, 49, 37})) level_ = i;
+    }
+    if (Inside(x, y, {start, 256, 101, 35}) || Inside(x, y, {start + 106, 256, 101, 35})) {
+      if (patterns.InsertDecayLevel(level_, x >= start + 106)) ++level_;
+    } else if (Inside(x, y, {start, 298, 101, 35})) {
+      if (patterns.RemoveDecayLevel(level_)) level_ = std::min(level_, patterns.decay_levels - 1);
+    } else if (Inside(x, y, {start + 106, 298, 101, 35}))
+      panel_ = Panel::Pattern;
+    return true;
+  }
   if (panel_ == Panel::Files) {
     if (Inside(x, y, {left + 20, 87, side - 40, 38})) BrowsePatch(window, false);
     if (Inside(x, y, {left + 20, 135, side - 40, 38})) BrowsePatch(window, true);
@@ -497,8 +552,9 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   auto g = Grid();
   const bool decay = effect == Effect::Decay;
   if (Inside(x, y, {g.x, g.y + g.h + 8, g.w, 26})) {
-    int count = decay ? Patterns::kDecayLevels : 4;
-    (decay ? level_ : point_) = std::min(count - 1, int((x - g.x) * count / g.w));
+    const int first = decay ? level_ / 6 * 6 : 0;
+    int count = decay ? std::min(6, patterns.decay_levels - first) : 4;
+    (decay ? level_ : point_) = first + std::min(count - 1, int((x - g.x) * count / g.w));
   } else if (Inside(x, y, {left + 12, SliderY() - 10, side - 24, 24})) {
     drag_ = Drag::Delay;
     Move(x, y, patterns);
