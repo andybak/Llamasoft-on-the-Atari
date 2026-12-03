@@ -51,7 +51,7 @@ class Controls : public InstrumentSettings {
   };
   std::optional<EditState> before_edit_;
   std::deque<EditState> undo_, redo_;
-  enum class Panel { None, Pattern, Palette, Files, Levels, Timing };
+  enum class Panel { None, Pattern, Palette, Files, Levels, Timing, Symmetry };
   enum class Drag {
     None,
     LineSlider,
@@ -75,6 +75,8 @@ class Controls : public InstrumentSettings {
   void AdjustLineSlider(float x, int nudge, LinePattern& line);
   void DrawPanel(const Patterns& patterns, const Gesture& gesture, const PaletteColours& shown);
   void DrawTimingPanel(const Gesture& gesture);
+  void DrawSymmetryPanel();
+  void PressSymmetryPanel(float x, float y);
   void DrawStepSlider(float x, float track, float fraction);
   int StepSliderValue(float x, int nudge, int value, int lo, int hi) const;
   void AdjustTiming(float x, int nudge, bool rest);

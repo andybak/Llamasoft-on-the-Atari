@@ -21,6 +21,28 @@ constexpr int line_minimum[] = {1, 0, 1};
 constexpr int line_maximum[] = {LinePattern::kMaxLength, LinePattern::kMaxTrailback, 12};
 constexpr float step_track_width = 150;
 enum DockItem { Pattern, Palette, Mirror, Loop, Files, Screen, Count };
+struct SymmetryPreset {
+  const char* name;
+  int mask;
+};
+constexpr std::array<SymmetryPreset, 6> symmetry_presets{{{"Left / right", 0x03},
+                                                          {"Top / bottom", 0x05},
+                                                          {"Half-turn", 0x09},
+                                                          {"Four-way", kFourWay},
+                                                          {"Quarter-turns", 0x69},
+                                                          {"Eight-way", 0xff}}};
+const char* SymmetryName(int mask) {
+  for (const auto& preset : symmetry_presets)
+    if (preset.mask == mask) return preset.name;
+  return mask == 0 ? "No copies" : mask == 1 ? "Original" : "Custom";
+}
+SDL_FRect SymmetryTarget(float x, int i) {
+  auto rect = SymmetryCopy({144, 39, 24, 24}, 208, 146, i);
+  rect.x += x;
+  rect.y += 79;
+  return rect;
+}
+SDL_FRect PresetButton(float x, int i) { return {x + (i % 2) * 106, 258.f + (i / 2) * 34, 101, 29}; }
 bool Inside(float x, float y, SDL_FRect rect) {
   return x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h;
 }
@@ -388,26 +410,74 @@ void Controls::DrawTimingPanel(const Gesture& gesture) {
   Text(x, 330, "Press B to switch modes.", 13, muted);
 }
 
+void Controls::DrawSymmetryPanel() {
+  const float x = width_ - side + 20;
+  Text(x, 50, "Click a point to toggle its copy", 14, ink);
+  Fill({x, 79, 208, 146}, field);
+  Line(x + 104, 79, x + 104, 225, edge);
+  Line(x, 152, x + 208, 152, edge);
+  for (int i = 0; i < 8; ++i) {
+    auto rect = SymmetryTarget(x, i);
+    const bool selected = symmetry_mask & (1 << i);
+    Dot(renderer_, rect.x + 12, rect.y + 12, 7, selected ? (mirror ? accent : muted) : edge);
+    if (!selected) Dot(renderer_, rect.x + 12, rect.y + 12, 4, field);
+    if (i == 0) {
+      Colour(renderer_, muted);
+      SDL_RenderRect(renderer_, &rect);
+    }
+  }
+  Text(x, 229, "Square marks the pointer", 13, muted);
+  for (int i = 0; i < int(symmetry_presets.size()); ++i) {
+    const auto rect = PresetButton(x, i);
+    const bool selected = mirror && symmetry_presets[i].mask == symmetry_mask;
+    Fill(rect, selected ? edge : dock_bg);
+    Text(rect.x + 6, rect.y + 5, symmetry_presets[i].name, 14, selected ? accent : ink);
+  }
+}
+
+void Controls::PressSymmetryPanel(float x, float y) {
+  const float start = width_ - side + 20;
+  for (int i = 0; i < 8; ++i) {
+    if (Inside(x, y, SymmetryTarget(start, i))) {
+      symmetry_mask ^= 1 << i;
+      mirror = true;
+      return;
+    }
+  }
+  for (int i = 0; i < int(symmetry_presets.size()); ++i) {
+    if (Inside(x, y, PresetButton(start, i))) {
+      symmetry_mask = symmetry_presets[i].mask;
+      mirror = true;
+      return;
+    }
+  }
+}
+
 void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const PaletteColours& shown) {
   const float left = width_ - side, x = left + 20;
   Fill({left, 0, side, height_ - dock}, panel_bg);
   Line(left, 0, left, height_ - dock, edge);
   const bool decay = effect == Effect::Decay;
   Text(x, 13,
-       panel_ == Panel::Timing    ? "Timing"
+       panel_ == Panel::Symmetry  ? "Symmetry"
+       : panel_ == Panel::Timing  ? "Timing"
        : panel_ == Panel::Levels  ? "Levels"
        : panel_ == Panel::Files   ? "Patches"
        : panel_ == Panel::Palette ? "Palette"
        : effect == Effect::Line   ? "Line"
        : decay                    ? "Decay"
                                   : "Expandor",
-       23, ink);
+       panel_ == Panel::Symmetry ? 20 : 23, ink);
   if (decay && panel_ == Panel::Pattern) Text(left + 79, 18, "Levels", 13, accent);
   Text(width_ - 123, 18, "Undo", 13, undo_.empty() ? dim : ink);
   Text(width_ - 83, 18, "Redo", 13, redo_.empty() ? dim : ink);
   Line(width_ - 32, 22, width_ - 22, 32, muted);
   Line(width_ - 22, 22, width_ - 32, 32, muted);
   const auto g = Grid();
+  if (panel_ == Panel::Symmetry) {
+    DrawSymmetryPanel();
+    return;
+  }
   if (panel_ == Panel::Timing) {
     DrawTimingPanel(gesture);
     return;
@@ -624,6 +694,11 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
     auto b = DockItem(i);
     if (i) Line(b.x, y + 10, b.x, y + dock - 10, edge);
     Text(b.x + 12, y + 7, labels[i], 12, muted);
+    if (i == Mirror) {
+      const float tx = b.x + b.w - 37;
+      Fill({tx, y + 3, 32, 21}, panel_ == Panel::Symmetry ? edge : field);
+      Text(tx + 5, y + 5, "Edit", 12, panel_ == Panel::Symmetry ? accent : ink);
+    }
     if (i == Loop) {
       const float tx = b.x + b.w - 52;
       Fill({tx, y + 3, 46, 21}, panel_ == Panel::Timing ? edge : field);
@@ -644,7 +719,7 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
       const float sw = (b.w - 26) / 15;
       for (int j = 0; j < 15; ++j) Fill({x + j * sw, y + 34, sw + .4f, 12}, shown[j + 1]);
     } else {
-      const char* value = i == Mirror   ? (mirror ? "Four-way" : "Off")
+      const char* value = i == Mirror   ? (mirror ? SymmetryName(symmetry_mask) : "Off")
                           : i == Files  ? "Open / Save"
                           : i == Screen ? (fullscreen ? "Windowed" : "Fullscreen")
                                         : (gesture.Recording() ? "Recording"
@@ -685,7 +760,10 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
         panel_ = panel_ == Panel::Palette ? Panel::None : Panel::Palette;
         break;
       case Mirror:
-        mirror = !mirror;
+        if (Inside(x, y, {b.x + b.w - 40, b.y, 40, 27}))
+          panel_ = panel_ == Panel::Symmetry ? Panel::None : Panel::Symmetry;
+        else
+          mirror = !mirror;
         break;
       case Loop:
         if (Inside(x, y, {b.x + b.w - 55, b.y, 55, 27}))
@@ -709,6 +787,10 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   }
   if (panel_ == Panel::Pattern && effect == Effect::Decay && Inside(x, y, {left + 74, 8, 42, 35})) {
     panel_ = Panel::Levels;
+    return true;
+  }
+  if (panel_ == Panel::Symmetry) {
+    PressSymmetryPanel(x, y);
     return true;
   }
   if (panel_ == Panel::Timing) {

@@ -268,14 +268,17 @@ collection's Trip-A-Tron.
    Each range has its own speed, direction and play/pause button. A starts playing by default.
    Overlapping ranges rotate colours in A–D order. **Pause all** or **C** freezes the combined palette.
 
-   **Symmetry** toggles four-way reflection. Close the side panel with its cross, or press **Tab**
-   to hide or restore all controls.
+   Click **Edit** in the **Symmetry** strip to choose a preset or switch individual copies on and off.
+   The outlined square marks the original pointer position. Try **Quarter-turns** on a looping stroke
+   to see four rotated copies, or **Eight-way** to add their reflections. Click the preset name in the
+   strip to bypass symmetry and click **Off** to restore your selection. Close the side panel with its
+   cross, or press **Tab** to hide or restore all controls.
 4. **1 / 2 / 3** select Decay / Expandor / Line, **M** toggles reflection, **C** toggles cycling, and **Space**
    clears both the canvas and the recorded gesture. **F1** shows help, **F11** toggles fullscreen,
    and **Esc** quits.
 5. **Undo** and **Redo** in the editor header step through the last 64 edits. A slider or arrow drag counts as one edit. **Ctrl+Z** undoes and **Ctrl+Y** or **Ctrl+Shift+Z** redoes, including while a gesture loops. Opening a patch starts a fresh history.
 6. Open **Patch** in the bottom strip. **Save patch as** (**Ctrl+S**) stores all three patterns, the palette,
-   cycle settings, active pattern, reflection and smoothing delay in a named `.tripatch` file. **Open patch**
+   cycle settings, active pattern, symmetry selection, burst timing and smoothing delay in a named `.tripatch` file. **Open patch**
    (**Ctrl+O**) recalls them. A recorded gesture stays in the session, so you can audition patches with the same stroke.
 
 ### Kinder on eyes and ears
