@@ -1,5 +1,8 @@
 #pragma once
 #include "kml_canvas.h"
+#include "kml_media.h"
+#include "kml_midi.h"
+#include <optional>
 #include "pattern.h"
 #include <deque>
 #include <filesystem>
@@ -18,6 +21,9 @@ class KmlPlayer final : public KmlHost {
   std::filesystem::path directory;
   std::vector<KmlBinding> bindings;
   std::string name;
+  void Edit(SDL_Window* owner);
+  static std::vector<KmlBinding> Keyboard();
+  static int KeySlot(SDL_Scancode scan);
   bool LoadFile(const std::filesystem::path& path);
   bool LoadExample(int index);
   static constexpr const char* examples[]{"KMLDEMO", "DEMO1", "DEMO2", "FOR1024K"};
@@ -31,7 +37,11 @@ class KmlPlayer final : public KmlHost {
   int Command(KmlOp op, KmlArgs& args, int channel) override;
 
  private:
-  bool Load(std::span<const uint8_t> bytes, std::string title, const std::filesystem::path& dir);
+  bool Load(std::span<const uint8_t> bytes, std::string title, const std::filesystem::path& dir,
+            KmlMedia media);
+  bool LoadMacro(const std::filesystem::path& dir, std::span<const uint8_t> bytes);
+  int last_program_ = 0;
+  void RefreshBindings();
   void Plot(int x, int y, int colour);
   struct Osc {
     int wave = -1, phase = 0, speed = 0, amplitude = 0;
@@ -61,13 +71,18 @@ class KmlPlayer final : public KmlHost {
   std::array<PaletteColours, 200> palettes_{};
   std::array<PaletteColours, 9> colour_channels_{};
   std::array<bool, 9> channel_on_{};
-  int current_palette_ = 0, sym_[2]{1, 1}, fx_ = 0, cube_ = 7, line_length_ = 0;
+  int current_palette_ = 0, sym_[2]{1, 1}, fx_ = 0, cube_ = 7;
   int cursors_[2][3]{{1, 1, 0}, {0, 0, 0}};
   int secondary_[3]{};
   int global_ = 0, map_ = 0;
   std::array<std::map<int, SDL_Point>, 16> maps_;
   std::array<int, 8> force_{};
-  std::string next_macro_;
+  KmlMedia media_;
+  KmlMidi midi_;
+  std::optional<PatternDefinitions> imported_patterns_;
+  bool media_pending_ = false, sequence_running_ = false;
+  uint32_t sequence_time_ = 0;
+  size_t sequence_event_ = 0;
   std::filesystem::path asset_dir_;
 };
 }  // namespace trip_native

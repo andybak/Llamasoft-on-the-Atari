@@ -28,7 +28,7 @@ std::future<PatchSelection> ChoosePatchFile(SDL_Window* window, bool save, fs::p
     dialog.lpstrFile = name.data();
     dialog.nMaxFile = static_cast<DWORD>(name.size());
     dialog.lpstrFilter = save ? L"Trip-A-Tron patches (*.tripatch)\0*.tripatch\0"
-                              : L"Trip-A-Tron patches and Atari banks\0*.tripatch;*.pat;*.kml\0KML script banks (*.kml)\0*.kml\0All files\0*.*\0";
+                              : L"Trip-A-Tron patches and Atari banks\0*.tripatch;*.pat;*.kml;*.ewe\0KML scripts and macro sets\0*.kml;*.ewe\0All files\0*.*\0";
     dialog.lpstrDefExt = L"tripatch";
     dialog.Flags =
         OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);

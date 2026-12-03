@@ -189,13 +189,14 @@ std::vector<uint8_t> ReadInstaller(const std::filesystem::path& path, std::strin
 }
 }  // namespace
 
+bool DecodeAtariPatterns(Bytes data, PatternDefinitions& patterns) { return Import(data, patterns); }
 bool LoadAtariPatterns(const std::filesystem::path& file, PatternDefinitions& patterns) {
   return Import(ReadFile(file, 1024 * 1024), patterns);
 }
 std::vector<uint8_t> ReadAtariAsset(const std::filesystem::path& dir, std::string_view name) {
   for (const auto& root : {dir, dir / "game" / "Trip-A-Tron",
                            dir.parent_path() / "Private" / "new" / "trip_a_t" / "TRIP_A_T.RON"}) {
-    auto bytes = ReadFile(root / name, 1024 * 1024);
+    auto bytes = ReadFile(root / name, 32 * 1024 * 1024);
     if (!bytes.empty()) return bytes;
     bytes = ReadInstaller(root / "TRIP1.TOS", name);
     if (!bytes.empty()) return bytes;

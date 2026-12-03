@@ -25,62 +25,88 @@ std::string Lower(std::string s) {
 }  // namespace
 bool KmlPlayer::LoadFile(const std::filesystem::path& path) {
   std::ifstream in(path, std::ios::binary | std::ios::ate);
-  if (!in || in.tellg() != 8916) {
-    machine.error = "Expected an 8916-byte KML bank";
+  bool macro = Lower(path.extension().string()) == ".ewe";
+  size_t size = macro ? 2000 : 8916;
+  if (!in || in.tellg() != std::streamoff(size)) {
+    machine.error = macro ? "Expected a 2000-byte EWE macro" : "Expected an 8916-byte KML bank";
     return false;
   }
-  std::vector<uint8_t> data(8916);
+  std::vector<uint8_t> bytes(size);
   in.seekg(0);
-  if (!in.read(reinterpret_cast<char*>(data.data()), data.size())) {
-    machine.error = "Could not read KML bank";
+  if (!in.read(reinterpret_cast<char*>(bytes.data()), size)) {
+    machine.error = "Could not read script set";
     return false;
   }
-  auto title = path.stem().u8string();
-  return Load(data, std::string(title.begin(), title.end()), path.parent_path());
+  if (macro) return LoadMacro(path.parent_path(), bytes);
+  auto stem = path.stem().u8string();
+  std::string title(stem.begin(), stem.end());
+  KmlMedia media;
+  auto dir = path.parent_path();
+  auto config = ReadAtariAsset(dir, (Lower(title) == "demo1" ? "default" : Lower(title)) + ".ewe");
+  if (!config.empty() && !media.ReadMacro(dir, config, machine.error)) return false;
+  return Load(bytes, title, dir, std::move(media));
+}
+bool KmlPlayer::LoadMacro(const std::filesystem::path& dir, std::span<const uint8_t> bytes) {
+  KmlMedia set;
+  if (!set.ReadMacro(dir, bytes, machine.error)) return false;
+  auto data = ReadAtariAsset(dir, set.bank.empty() ? "empty.kml" : set.bank);
+  if (data.empty()) {
+    machine.error = "Missing KML bank in macro";
+    return false;
+  }
+  auto title = std::filesystem::path(set.bank).stem().string();
+  for (char& c : title) c = char(std::toupper(static_cast<unsigned char>(c)));
+  return Load(data, title.empty() ? "Empty" : title, dir, std::move(set));
 }
 bool KmlPlayer::LoadExample(int index) {
   if (index < 0 || index >= std::size(examples)) return false;
-  auto data = ReadAtariAsset(directory, Lower(examples[index]) + ".kml");
-  if (data.empty()) {
-    machine.error = "Original Trip-A-Tron data unavailable";
+  auto stem = Lower(examples[index]);
+  auto records = ReadAtariAsset(directory, (index == 1 ? "default" : stem) + ".ewe");
+  if (!records.empty()) return LoadMacro(directory, records);
+  auto bytes = ReadAtariAsset(directory, stem + ".kml");
+  if (bytes.empty()) {
+    machine.error = "Original demo data unavailable";
     return false;
   }
-  return Load(data, examples[index], directory);
+  return Load(bytes, examples[index], directory, {});
 }
-bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const std::filesystem::path& dir) {
-  if (!machine.bank.Decode(bytes, machine.error)) return false;
+bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const std::filesystem::path& dir,
+                     KmlMedia media) {
+  KmlBank bank;
+  if (!bank.Decode(bytes, machine.error)) return false;
+  std::optional<PatternDefinitions> defs;
+  if (!media.patterns.empty()) {
+    defs.emplace();
+    if (!DecodeAtariPatterns(ReadAtariAsset(dir, media.patterns), *defs)) {
+      machine.error = "Invalid " + media.patterns;
+      return false;
+    }
+  }
+  auto pal = ReadAtariAsset(dir, media.palettes.empty() ? "demo.pal" : media.palettes);
+  auto wav = ReadAtariAsset(dir, media.waves.empty() ? "demo.wav" : media.waves);
+  if (!media.palettes.empty() && pal.size() != 19488) {
+    machine.error = "Invalid " + media.palettes;
+    return false;
+  }
+  if (!media.waves.empty() && wav.size() != 2400) {
+    machine.error = "Invalid " + media.waves;
+    return false;
+  }
+  imported_patterns_ = std::move(defs);
+  machine.bank = std::move(bank);
+  media_ = std::move(media);
+  media_pending_ = true;
+  sequence_time_ = 0;
+  sequence_event_ = 0;
+  sequence_running_ = false;
   Stop();
   canvas.Reset();
-  machine.system = {};
-  machine.system[20] = -1024;
-  machine.system[21] = 1;
-  machine.system[14] = machine.system[15] = -1;
-  machine.system[16] = 800;
-  machine.system[18] = 2;
-  machine.system[19] = 2000;
-  machine.system[10] = 1;
-  machine.system[11] = 15;
-  machine.system[13] = 8;
+  machine.system = {160, 100, 0, 0, 0, 24, 0, 160, 100, 6, 1, 15, 0, 4, -1, -1, -1, 0, 5, 3000, -1024, 1};
+  machine.system[50] = 500;
   name = std::move(title);
   asset_dir_ = dir;
-  bindings.clear();
-  bool listed[100]{};
-  for (int sc = 1; sc < SDL_SCANCODE_COUNT; ++sc) {
-    int st = input::StScancode(SDL_Scancode(sc)), key = st < int(std::size(keyIndex)) ? keyIndex[st] : -1;
-    if (key < 0 || listed[key] || machine.bank.keys[key] < 0) continue;
-    bindings.push_back({SDL_Scancode(sc), machine.bank.keys[key], machine.bank.channels[key],
-                        SDL_GetScancodeName(SDL_Scancode(sc))});
-    listed[key] = true;
-  }
-  std::sort(bindings.begin(), bindings.end(), [](auto& a, auto& b) {
-    return keyIndex[input::StScancode(a.scan)] < keyIndex[input::StScancode(b.scan)];
-  });
-  auto asset = [&](const char* n) {
-    auto data = ReadAtariAsset(dir, n);
-    if (data.empty() && directory != dir) data = ReadAtariAsset(directory, n);
-    return data;
-  };
-  auto pal = asset("demo.pal");
+  last_program_ = 0;
+  RefreshBindings();
   for (int i = 0; i < 200; ++i)
     for (int c = 0; c < 16; ++c)
       palettes_[i][c] =
@@ -92,7 +118,7 @@ bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const st
   channel_on_ = {};
   current_palette_ = 0;
   locked_ = false;
-  auto wav = asset("demo.wav");
+
   for (int i = 0; i < 8; ++i) {
     size_t off = wav.size() >= 32 && Word(wav, i * 4) == 0 ? Word(wav, i * 4 + 2) : wav.size();
     for (int j = 0; j < 256; ++j)
@@ -115,8 +141,34 @@ bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const st
     t.osc[8].phase = 8;
     t.osc[9].phase = 15;
   }
-  next_macro_ = Lower(name) == "demo1" ? "demo2" : Lower(name) == "demo2" ? "demo1" : "";
+  for (size_t i = 0; i < media_.maps.size(); ++i) maps_[i] = std::move(media_.maps[i]);
   return true;
+}
+int KmlPlayer::KeySlot(SDL_Scancode scan) {
+  int st = input::StScancode(scan);
+  return st < int(std::size(keyIndex)) ? keyIndex[st] : -1;
+}
+std::vector<KmlBinding> KmlPlayer::Keyboard() {
+  bool listed[100]{};
+  std::vector<KmlBinding> keys;
+  for (int i = 1; i < SDL_SCANCODE_COUNT; ++i) {
+    auto scan = SDL_Scancode(i);
+    int key = KeySlot(scan);
+    if (key < 0 || listed[key]) continue;
+    keys.push_back({scan, -1, -1, SDL_GetScancodeName(scan)});
+    listed[key] = true;
+  }
+  std::sort(keys.begin(), keys.end(), [](auto& a, auto& b) { return KeySlot(a.scan) < KeySlot(b.scan); });
+  return keys;
+}
+void KmlPlayer::RefreshBindings() {
+  bindings.clear();
+  for (auto bind : Keyboard()) {
+    int key = KeySlot(bind.scan);
+    bind.program = machine.bank.keys[key];
+    bind.channel = machine.bank.channels[key];
+    if (bind.program >= 0) bindings.push_back(std::move(bind));
+  }
 }
 bool KmlPlayer::Trigger(SDL_Scancode scan) {
   int st = input::StScancode(scan);
@@ -124,15 +176,19 @@ bool KmlPlayer::Trigger(SDL_Scancode scan) {
   int key = keyIndex[st];
   if (machine.bank.keys[key] < 0) return false;
   machine.error.clear();
+  last_program_ = machine.bank.keys[key];
   machine.Start(machine.bank.keys[key], machine.bank.channels[key]);
   return true;
 }
 void KmlPlayer::Trigger(const KmlBinding& binding) {
   machine.error.clear();
+  last_program_ = binding.program;
   machine.Start(binding.program, binding.channel);
 }
 void KmlPlayer::Stop() {
   machine.Stop();
+  midi_.Close();
+  sequence_running_ = false;
   starfield_ = false;
   stars_.clear();
   for (auto& t : traces_) {
@@ -155,20 +211,42 @@ void KmlPlayer::Tick(Controls& ui, Patterns& patterns, double time, int x, int y
   machine.system[0] = x;
   machine.system[1] = y;
   machine.system[2] = buttons;
+  if (media_pending_) {
+    media_pending_ = false;
+    if (imported_patterns_) {
+      patterns.Clear();
+      static_cast<PatternDefinitions&>(patterns) = std::move(*imported_patterns_);
+      imported_patterns_.reset();
+      ui.ResetHistory();
+    }
+    for (size_t i = 0; i < media_.frames.size(); ++i) {
+      canvas.Image(int(i), media_.frames[i].pixels, false);
+      palettes_[i] = media_.frames[i].palette;
+    }
+    media_.frames.clear();
+  }
+  if (sequence_running_) {
+    while (sequence_event_ < media_.sequence.size() &&
+           media_.sequence[sequence_event_].time <= sequence_time_) {
+      const auto& event = media_.sequence[sequence_event_++];
+      force_[event.channel] = event.force;
+      machine.Start(event.program, event.channel);
+    }
+    ++sequence_time_;
+  }
+  midi_.Tick(machine);
   machine.Tick(*this);
   if (macro_pending_) {
     macro_pending_ = false;
-    if (!next_macro_.empty()) {
-      auto target = next_macro_;
-      auto data = ReadAtariAsset(asset_dir_, target + ".kml");
-      if (!data.empty()) Load(data, target == "demo1" ? "DEMO1" : "DEMO2", asset_dir_);
+    if (!media_.next.empty()) {
+      auto next = ReadAtariAsset(asset_dir_, media_.next);
+      if (!LoadMacro(asset_dir_, next)) machine.Stop();
     }
   }
   Effects();
   ++ticks_;
 }
 void KmlPlayer::Plot(int x, int y, int colour) {
-  auto& s = machine.system;
   auto copy = [](int x, int y, int i) {
     if (i & 4) {
       std::swap(x, y);
@@ -184,22 +262,30 @@ void KmlPlayer::Plot(int x, int y, int colour) {
         auto it = maps_[map_].find(p.y * 320 + p.x);
         if (it != maps_[map_].end()) p = it->second;
       }
-      if (fx_ & 16) {
-        p.x = 160 + (p.x - 160) * s[22] / 100;
-        p.y = 100 + (p.y - 100) * s[23] / 100;
-      }
-      auto paint = [&](int x, int y) {
+      auto post = [&](int x, int y) {
         for (int j = 0; j < 8; ++j)
           if (((fx_ & 32) ? sym_[1] : 1) & (1 << j)) {
             auto q = copy(x, y, j);
             canvas.Draw(PLOT, {q.x, q.y, colour});
           }
       };
+      auto paint = [&](int x, int y) {
+        if (fx_ & 8) {
+          y = (y >> 1) + ((5 * x) >> 4);
+          x >>= 1;
+        }
+        if (fx_ & 16) {
+          for (auto rect : media_.globals[global_].windows)
+            post(rect.x + x * rect.w / 319, rect.y + y * rect.h / 199);
+        } else
+          post(x, y);
+      };
       if (fx_ & 4) {
-        int u = p.x / 4, v = p.y / 4;
-        if (cube_ & 4) paint(160 + u - v, 25 + (u + v) / 2);
-        if (cube_ & 1) paint(110 + u, 50 + v + u / 2);
-        if (cube_ & 2) paint(190 - u, 50 + v + u / 2);
+        if (p.x < 60 || p.x >= 260) continue;
+        int u = p.x - 60, v = p.y;
+        if (cube_ & 4) paint((u + v + 120) >> 1, ((v >> 1) + 100 - (u >> 1)) >> 1);
+        if (cube_ & 1) paint((u + 120) >> 1, (v + 100 + (u >> 1)) >> 1);
+        if (cube_ & 2) paint((u + 320) >> 1, (v + 200 - (u >> 1)) >> 1);
       } else
         paint(p.x, p.y);
     }
@@ -353,7 +439,7 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
       cube_ = ((a & 1) << 2) | (b & 1) | ((c & 1) << 1);
       break;
     case LLAMA:
-      line_length_ = a;
+      patterns_->line.length = std::clamp(a, 0, 320);
       break;
     case STARFIELD:
       starfield_ = a > 0;
@@ -504,6 +590,9 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
       break;
     }
     case SMART_BOMB_VSEQ:
+      media_.stash.clear();
+      media_.sequence.clear();
+      sequence_running_ = false;
       maps_ = {};
       canvas.Display(-1);
       canvas.Select(-1);
@@ -512,11 +601,40 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
     case MACRO_LOAD:
       macro_pending_ = true;
       break;
+    case UNPACK: {
+      KmlPicture pic;
+      if (media_.Unpack(a, pic)) {
+        canvas.Image(b, pic.pixels, c != 0);
+        if (b >= 0 && b < 200) palettes_[b] = pic.palette;
+      }
+      break;
+    }
+    case RUN_SEQUENCER:
+      sequence_running_ = true;
+      break;
+    case STOP_SEQUENCER:
+      sequence_running_ = false;
+      break;
+    case SEQTIME: {
+      sequence_time_ = std::max(0, 30000 * a + 3000 * b + 500 * c + 50 * v[3] + 10 * v[4] + v[5]);
+      sequence_event_ = std::lower_bound(media_.sequence.begin(), media_.sequence.end(), sequence_time_,
+                                         [](const auto& event, uint32_t time) { return event.time < time; }) -
+                        media_.sequence.begin();
+      break;
+    }
+    case GLOBAL: {
+      global_ = a & 15;
+      const auto& g = media_.globals[global_];
+      ui_->timing.on_ticks = std::clamp(g.paint, 1, 50);
+      ui_->timing.off_ticks = std::clamp(g.rest, 0, 50);
+      ui_->timing.enabled = g.rest > 0;
+      break;
+    }
     case GFORCE:
       v[0] = force_[channel];
       return 1;
     default:
-      return -1;
+      return midi_.Command(op, v);
   }
   return 0;
 }

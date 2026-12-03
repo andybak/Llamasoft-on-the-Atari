@@ -310,7 +310,7 @@ void Controls::FinishPatch(Patterns& patterns, PalettePhases& phases) {
     return;
   }
   if (selection.path.empty()) return;
-  if (!saving_ && _wcsicmp(selection.path.extension().c_str(), L".kml") == 0) {
+  if (!saving_ && (_wcsicmp(selection.path.extension().c_str(), L".kml") == 0 || _wcsicmp(selection.path.extension().c_str(), L".ewe") == 0)) {
     scripts.LoadFile(selection.path);
     panel_ = Panel::Scripts;
     script_page_ = 0;
@@ -339,8 +339,9 @@ void Controls::ScriptPanel(float left, const SDL_FPoint* press, SDL_Window* wind
       scripts.LoadExample(i);script_page_=0;return;
     }
   }
-  if(button(0,109,width/2-4,"Open KML...")) {BrowsePatch(window,false);return;}
-  if(button(width/2,109,width/2-4,"Unload")) {scripts.Unload();script_page_=0;return;}
+  if(button(0,109,width/3-3,"Open...")) {BrowsePatch(window,false);return;}
+  if(button(width/3,109,width/3-3,"Edit bank")) {scripts.Edit(window);return;}
+  if(button(2*width/3,109,width/3-3,"Unload")) {scripts.Unload();script_page_=0;return;}
   if(!scripts.machine.error.empty() && !press)Text(x,139,scripts.machine.error.c_str(),11,accent);
   if(scripts.name.empty()) return;
   if(!press)Text(x,160,scripts.name.c_str(),15,ink);

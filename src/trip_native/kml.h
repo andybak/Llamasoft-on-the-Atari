@@ -23,6 +23,13 @@ struct KmlInstruction {
 struct KmlBank {
   std::array<std::vector<KmlInstruction>, 128> programs;
   std::array<int, 100> keys, channels;
+  KmlBank() {
+    keys.fill(-1);
+    channels.fill(-1);
+  }
+  std::string Source(int program) const;
+  bool Compile(int program, const std::string& source, std::string& error);
+  bool Encode(std::vector<uint8_t>& bytes, std::string& error) const;
   bool Decode(std::span<const uint8_t> bytes, std::string& error);
 };
 class KmlHost {

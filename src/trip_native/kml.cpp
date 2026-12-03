@@ -2,6 +2,10 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <charconv>
+#include <sstream>
+#include <bitset>
+#include <cctype>
 
 namespace trip_native {
 namespace {
@@ -110,7 +114,8 @@ void KmlMachine::Tick(KmlHost& host) {
       for (int i = 0; i < argc; ++i) {
         auto a = ins.args[i];
         auto ptr = variable(a);
-        v[i] = ptr ? *ptr : int(a & 16383) - ((a >> 14 == 0 && (a & 8192)) ? 16384 : 0);
+        int raw = ptr ? *ptr : a;
+        v[i] = (raw & 16383) - ((raw & 8192) ? 16384 : 0);
       }
       int out = 0;
       int a = v[0], b = v[1];
@@ -169,7 +174,7 @@ void KmlMachine::Tick(KmlHost& host) {
           out = 1;
           break;
         case RND:
-          v[1] = a > 0 ? int(random_() % a) : 0;
+          v[1] = (int(static_cast<int16_t>(random_())) * a) >> 16;
           out = 2;
           break;
         case TWEEN:
@@ -282,5 +287,145 @@ void KmlMachine::Tick(KmlHost& host) {
         }
     }
   }
+}
+}  // namespace trip_native
+namespace trip_native {
+namespace {
+constexpr std::string_view sysNames[] = {
+    "CX",      "CY",       "BUTTONS",  "SVX",       "SVY",    "SVZ",    "ANG_VELOCITY",
+    "ROX",     "ROY",      "TRAIL",    "SCLOW",     "SCHIGH", "SCMODE", "SCRATE",
+    "INX",     "INY",      "INZ",      "ABS_ANGLE", "INRATE", "ZCLIP",  "PROJECT_DEPTH",
+    "PATTERN", "SFX_SIZE", "SFY_SIZE", "GA",        "GB",     "GC",     "GD",
+    "GE",      "GF",       "GG",       "GH",        "GI",     "GJ",     "GK",
+    "GL",      "GM",       "GN",       "GO",        "GP",     "GQ",     "GR",
+    "GS",      "GT",       "GU",       "GV",        "GW",     "GX",     "GY",
+    "GZ",      "ROZ",      "AN1",      "AN2"};
+bool ParseArg(std::string_view text, uint16_t& out) {
+  if (text.size() == 1 && text[0] >= 'A' && text[0] <= 'Z') {
+    out = 0x4000 + text[0] - 'A';
+    return true;
+  }
+  for (size_t i = 0; i < std::size(sysNames); ++i)
+    if (text == sysNames[i]) {
+      out = uint16_t(0x8000 + i);
+      return true;
+    }
+  bool bits = text.starts_with("]");
+  if (bits || text.starts_with("+")) text.remove_prefix(1);
+  int n = 0;
+  auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), n, bits ? 2 : 10);
+  if (ec != std::errc{} || end != text.data() + text.size() || n < (bits ? 0 : -8192) ||
+      n > (bits ? 16383 : 8191))
+    return false;
+  out = (bits ? 0xc000 : 0) | (n & 16383);
+  return true;
+}
+}  // namespace
+std::string KmlBank::Source(int program) const {
+  std::string text;
+  for (const auto& ins : programs.at(program)) {
+    text += KmlName(ins.op);
+    for (int i = 0; i < commands[int(ins.op)].count; ++i) {
+      text += i ? ", " : " ";
+      int a = ins.args[i], n = a & 16383;
+      switch (a >> 14) {
+        case 0:
+          text += std::to_string(n - (n & 8192 ? 16384 : 0));
+          break;
+        case 1:
+          text += char('A' + n);
+          break;
+        case 2:
+          text += sysNames[n];
+          break;
+        case 3: {
+          auto bits = std::bitset<14>(n).to_string();
+          auto first = bits.find('1');
+          text += "]" + bits.substr(std::min<size_t>(8, first));
+          break;
+        }
+      }
+    }
+    text += "\r\n";
+  }
+  return text;
+}
+bool KmlBank::Encode(std::vector<uint8_t>& bytes, std::string& error) const {
+  std::vector<uint8_t> data(8916);
+  auto put = [&](int p, int n) {
+    data[p] = uint8_t(n >> 8);
+    data[p + 1] = uint8_t(n);
+  };
+  int cursor = 0;
+  for (int p = 0; p < 128; ++p) {
+    put(8002 + 4 * p, cursor);
+    for (auto& ins : programs[p]) {
+      int n = commands[int(ins.op)].count;
+      if (cursor + 2 * (n + 2) > 8000) {
+        error = "The bank exceeds its 8000-byte program space";
+        return false;
+      }
+      put(cursor, int(ins.op));
+      cursor += 2;
+      for (int i = 0; i < n; ++i) {
+        put(cursor, ins.args[i]);
+        cursor += 2;
+      }
+    }
+    if (cursor + 2 > 8000) {
+      error = "The bank exceeds its 8000-byte program space";
+      return false;
+    }
+    put(cursor, 65535);
+    cursor += 2;
+  }
+  put(8514, cursor);
+  for (int i = 0; i < 100; ++i) {
+    put(8516 + i * 2, keys[i]);
+    put(8716 + i * 2, channels[i]);
+  }
+  bytes = std::move(data);
+  error.clear();
+  return true;
+}
+bool KmlBank::Compile(int p, const std::string& source, std::string& error) {
+  std::vector<KmlInstruction> lines;
+  std::istringstream input(source);
+  std::string line;
+  int lineno = 0;
+  auto fail = [&](std::string message) {
+    error = "Line " + std::to_string(lineno) + ": " + message;
+    return false;
+  };
+  while (std::getline(input, line)) {
+    ++lineno;
+    if (auto comment = line.find(';'); comment != std::string::npos) line.resize(comment);
+    for (char& c : line) c = c == ',' ? ' ' : char(std::toupper(static_cast<unsigned char>(c)));
+    std::istringstream words(line);
+    std::string word;
+    if (!(words >> word)) continue;
+    int op = -1;
+    for (int i = 0; i < std::size(commands); ++i) {
+      std::string_view name = commands[i].name;
+      if (name == word) {
+        op = i;
+        break;
+      }
+      if (word.size() >= 3 && name.starts_with(word) && op == -1) op = i;
+    }
+    if (op < 0) return fail("Unknown command " + word);
+    KmlInstruction ins{static_cast<KmlOp>(op)};
+    for (int i = 0; i < commands[op].count; ++i) {
+      if (!(words >> word)) return fail("Missing operand for " + std::string(commands[op].name));
+      if (!ParseArg(word, ins.args[i])) return fail("Unknown operand " + word);
+    }
+    if (words >> word) return fail("Unexpected operand " + word);
+    lines.push_back(ins);
+  }
+  KmlBank edited = *this;
+  edited.programs.at(p) = std::move(lines);
+  std::vector<uint8_t> bytes;
+  if (!edited.Encode(bytes, error)) return false;
+  return Decode(bytes, error);
 }
 }  // namespace trip_native
