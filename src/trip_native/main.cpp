@@ -99,20 +99,25 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
           if (event.button.button == SDL_BUTTON_LEFT) {
             advance(event.button.x, event.button.y, when);
             gesture.Finish(when);
-            controls.Release();
+            controls.EndEdit(patterns);
           }
           break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
-          controls.Release();
+          controls.EndEdit(patterns);
           gesture.Finish(when);
           break;
         case SDL_EVENT_KEY_DOWN:
           if (event.key.repeat) break;
+          if ((event.key.mod & SDL_KMOD_CTRL) && (event.key.key == SDLK_Z || event.key.key == SDLK_Y)) {
+            controls.UndoRedo(patterns, event.key.key == SDLK_Y || (event.key.mod & SDL_KMOD_SHIFT));
+            break;
+          }
           if ((event.key.mod & SDL_KMOD_CTRL) && (event.key.key == SDLK_O || event.key.key == SDLK_S)) {
             gesture.Finish(when);
             controls.BrowsePatch(window, event.key.key == SDLK_S);
             break;
           }
+          controls.BeginEdit(patterns);
           switch (event.key.key) {
             case SDLK_ESCAPE:
               return 0;
@@ -146,6 +151,7 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
               SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
               break;
           }
+          controls.EndEdit(patterns);
           break;
       }
     }

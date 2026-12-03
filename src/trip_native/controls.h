@@ -5,6 +5,8 @@
 #include "pattern.h"
 #include <SDL3/SDL.h>
 #include <array>
+#include <deque>
+#include <optional>
 
 namespace trip_native {
 
@@ -29,6 +31,7 @@ struct PaletteSettings {
   }};
 
   int first = 1, last = 15, speed = 6;
+  bool operator==(const PaletteSettings& other) const;
   int Length() const { return last - first + 1; }
   SDL_Color At(int slot, int phase) const {
     if (slot >= first && slot <= last) slot = first + (slot - first + phase) % Length();
@@ -36,7 +39,15 @@ struct PaletteSettings {
   }
 };
 
-class Controls {
+struct InstrumentSettings {
+  PaletteSettings palette;
+  Effect effect = Effect::Expandor;
+  bool mirror = true, cycle = true;
+  int direction = 1, delay_ticks = 4;
+  bool operator==(const InstrumentSettings&) const = default;
+};
+
+class Controls : public InstrumentSettings {
  public:
   explicit Controls(SDL_Renderer* renderer);
   ~Controls();
@@ -50,12 +61,19 @@ class Controls {
   void Select(Effect selected);
   void ToggleUI();
   SDL_FRect Canvas() const;
-  PaletteSettings palette;
-  Effect effect = Effect::Expandor;
-  bool mirror = true, cycle = true, help = false;
-  int direction = 1, delay_ticks = 4;
+  bool help = false;
+  void BeginEdit(const Patterns& patterns);
+  void EndEdit(const Patterns& patterns);
+  void ResetHistory();
+  void UndoRedo(Patterns& patterns, bool redo);
 
  private:
+  struct EditState {
+    PatternDefinitions patterns;
+    InstrumentSettings settings;
+  };
+  std::optional<EditState> before_edit_;
+  std::deque<EditState> undo_, redo_;
   enum class Panel { None, Pattern, Palette, Files };
   enum class Drag { None, Vector, Delay, Channel, Range, Speed };
   void Text(float x, float y, const char* value, float size, SDL_Color colour);

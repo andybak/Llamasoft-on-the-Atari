@@ -126,6 +126,46 @@ SDL_FPoint Controls::Tip(const MovingPoint& p) const {
   const float scale = Grid().w / 13;
   return {a.x + p.vx * scale, a.y + p.vy * scale};
 }
+bool PaletteSettings::operator==(const PaletteSettings& other) const {
+  return first == other.first && last == other.last && speed == other.speed &&
+         std::equal(colours.begin(), colours.end(), other.colours.begin(), [](SDL_Color a, SDL_Color b) {
+           return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+         });
+}
+
+void Controls::BeginEdit(const Patterns& patterns) {
+  EndEdit(patterns);
+  before_edit_.emplace(EditState{patterns, *this});
+}
+
+void Controls::EndEdit(const Patterns& patterns) {
+  Release();
+  if (!before_edit_) return;
+  if (before_edit_->patterns != patterns || before_edit_->settings != *this) {
+    if (undo_.size() == 64) undo_.pop_front();
+    undo_.push_back(std::move(*before_edit_));
+    redo_.clear();
+  }
+  before_edit_.reset();
+}
+
+void Controls::ResetHistory() {
+  Release();
+  before_edit_.reset();
+  undo_.clear();
+  redo_.clear();
+}
+
+void Controls::UndoRedo(Patterns& patterns, bool redo) {
+  EndEdit(patterns);
+  auto& from = redo ? redo_ : undo_;
+  if (from.empty()) return;
+  auto& to = redo ? undo_ : redo_;
+  to.push_back({patterns, *this});
+  static_cast<PatternDefinitions&>(patterns) = std::move(from.back().patterns);
+  static_cast<InstrumentSettings&>(*this) = std::move(from.back().settings);
+  from.pop_back();
+}
 void Controls::Select(Effect selected) {
   effect = selected;
   panel_ = Panel::Pattern;
@@ -171,6 +211,8 @@ void Controls::DrawPanel(const Patterns& patterns, int phase) {
        : decay                    ? "Decay"
                                   : "Expandor",
        23, ink);
+  Text(width_ - 138, 18, "Undo", 13, undo_.empty() ? dim : ink);
+  Text(width_ - 90, 18, "Redo", 13, redo_.empty() ? dim : ink);
   Line(width_ - 32, 22, width_ - 22, 32, muted);
   Line(width_ - 22, 22, width_ - 32, 32, muted);
   const auto g = Grid();
@@ -322,6 +364,11 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, int phase,
 
 bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, double now, SDL_Window* window) {
   if (!visible_ || Inside(x, y, Canvas())) return false;
+  if (panel_ != Panel::None && Inside(x, y, {width_ - 148, 8, 104, 38})) {
+    UndoRedo(patterns, x >= width_ - 100);
+    return true;
+  }
+  BeginEdit(patterns);
   for (int i = 0; i < Count; ++i) {
     const auto b = DockItem(i);
     if (!Inside(x, y, b)) continue;

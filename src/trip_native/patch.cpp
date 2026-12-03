@@ -110,7 +110,7 @@ bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, double& p
   ui.cycle = cycle;
   ui.direction = direction;
   phase = new_phase;
-  ui.Release();
+  ui.ResetHistory();
   return true;
 }
 }  // namespace trip_native

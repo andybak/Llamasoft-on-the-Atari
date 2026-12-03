@@ -8,12 +8,14 @@ namespace trip_native {
 enum class Effect { Decay, Expandor };
 
 struct DecayPoint {
+  bool operator==(const DecayPoint&) const = default;
   int level;
   float dx, dy, width, height;
   int colour;
 };
 
 struct MovingPoint {
+  bool operator==(const MovingPoint&) const = default;
   float dx, dy, vx, vy;
   int colour;
 };
@@ -25,8 +27,8 @@ struct Mark {
   int colour;
 };
 
-class Patterns {
- public:
+struct PatternDefinitions {
+  bool operator==(const PatternDefinitions&) const = default;
   std::vector<DecayPoint> decay = {
       {0, 0, 0, 2, 2, 15},  {1, -2, 0, 2, 1, 14},  {1, 2, 0, 2, 1, 14}, {2, 0, -3, 1, 3, 13},
       {2, 0, 3, 1, 3, 13},  {3, -4, -4, 2, 2, 12}, {3, 4, 4, 2, 2, 12}, {4, 4, -4, 2, 2, 11},
@@ -39,6 +41,10 @@ class Patterns {
       {0, 2, -0.75f, 2.5f, 13},
       {-2, 0, -2.5f, -0.75f, 12},
   }};
+};
+
+class Patterns : public PatternDefinitions {
+ public:
   void Start(Effect effect, float x, float y, double now, double smoothing_delay);
   void Sample(double now, std::vector<Mark>& marks);
   void Clear() { active_.clear(); }

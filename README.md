@@ -250,7 +250,8 @@ collection's Trip-A-Tron.
 4. **1 / 2** select Decay / Expandor, **M** toggles reflection, **C** toggles cycling, and **Space**
    clears both the canvas and the recorded gesture. **F1** shows help, **F11** toggles fullscreen,
    and **Esc** quits.
-5. Open **Patch** in the bottom strip. **Save patch as** (**Ctrl+S**) stores both patterns, the palette,
+5. **Undo** and **Redo** in the editor header step through the last 64 edits. A slider or arrow drag counts as one edit. **Ctrl+Z** undoes and **Ctrl+Y** or **Ctrl+Shift+Z** redoes, including while a gesture loops. Opening a patch starts a fresh history.
+6. Open **Patch** in the bottom strip. **Save patch as** (**Ctrl+S**) stores both patterns, the palette,
    cycle settings, active pattern, reflection and smoothing delay in a named `.tripatch` file. **Open patch**
    (**Ctrl+O**) recalls them. A recorded gesture stays in the session, so you can audition patches with the same stroke.
 
