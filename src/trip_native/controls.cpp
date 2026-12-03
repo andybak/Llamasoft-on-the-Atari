@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <cstdio>
 #include <chrono>
 
@@ -147,6 +148,16 @@ SDL_FPoint Controls::Tip(const MovingPoint& p) const {
   if (p.vy < 0) scale = std::min(scale, (g.y + 5 - a.y) / p.vy);
   return {a.x + p.vx * scale, a.y + p.vy * scale};
 }
+void PaletteSettings::FillGradient(int start, int end) {
+  if (start > end) std::swap(start, end);
+  const auto first_colour = colours[start], last_colour = colours[end];
+  for (int slot = start + 1; slot < end; ++slot) {
+    const float t = float(slot - start) / (end - start);
+    auto channel = [t](Uint8 a, Uint8 b) { return Uint8(std::lround(std::lerp(float(a), float(b), t))); };
+    colours[slot] = {channel(first_colour.r, last_colour.r), channel(first_colour.g, last_colour.g),
+                     channel(first_colour.b, last_colour.b), 255};
+  }
+}
 bool PaletteSettings::operator==(const PaletteSettings& other) const {
   return first == other.first && last == other.last && speed == other.speed &&
          std::equal(colours.begin(), colours.end(), other.colours.begin(), [](SDL_Color a, SDL_Color b) {
@@ -179,6 +190,7 @@ void Controls::ResetHistory() {
 }
 
 void Controls::UndoRedo(Patterns& patterns, bool redo) {
+  gradient_armed_ = false;
   EndEdit(patterns);
   auto& from = redo ? redo_ : undo_;
   if (from.empty()) return;
@@ -196,6 +208,7 @@ void Controls::Select(Effect selected) {
   Release();
 }
 void Controls::ToggleUI() {
+  gradient_armed_ = false;
   visible_ = !visible_;
   Release();
 }
@@ -384,8 +397,10 @@ void Controls::DrawPanel(const Patterns& patterns, int phase) {
     const float sw = (side - 40) / 15;
     char label[40];
     const auto c = palette.colours[colour_];
-    std::snprintf(label, sizeof(label), "Colour %02d     #%02X%02X%02X", colour_, c.r, c.g, c.b);
-    Text(x, 49, label, 14, ink);
+    std::snprintf(label, sizeof(label), "%02d    #%02X%02X%02X", colour_, c.r, c.g, c.b);
+    Text(x, 49, gradient_armed_ ? "Pick end colour" : label, 14, ink);
+    Fill({x + 112, 45, 96, 24}, dock_bg);
+    Text(x + 121, 47, gradient_armed_ ? "Cancel" : "Fill gradient", 14, gradient_armed_ ? accent : ink);
     for (int i = 1; i <= 15; ++i) {
       const float start = x + (i - 1) * sw;
       Fill({start, 74, sw + .4f, 23}, palette.colours[i]);
@@ -577,6 +592,7 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, int phase,
 }
 
 bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, double now, SDL_Window* window) {
+  bool filling_gradient = std::exchange(gradient_armed_, false);
   if (!visible_ || Inside(x, y, Canvas())) return false;
   if (panel_ != Panel::None && Inside(x, y, {width_ - 131, 8, 87, 38})) {
     UndoRedo(patterns, x >= width_ - 91);
@@ -638,7 +654,10 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   if (panel_ == Panel::Palette) {
     const float start = left + 20;
     auto slot = [&] { return std::clamp(1 + int((x - start) * 15 / (side - 40)), 1, 15); };
-    if (Inside(x, y, {start, 72, side - 40, 32})) {
+    if (Inside(x, y, {start + 112, 45, 96, 24})) {
+      gradient_armed_ = !filling_gradient;
+    } else if (Inside(x, y, {start, 72, side - 40, 32})) {
+      if (filling_gradient) palette.FillGradient(colour_, slot());
       colour_ = slot();
     } else if (Inside(x, y, {start + 14, 112, side - 84, 81})) {
       channel_ = std::clamp(int((y - 112) / 27), 0, 2);

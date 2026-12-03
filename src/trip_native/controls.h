@@ -32,6 +32,7 @@ struct PaletteSettings {
 
   int first = 1, last = 15, speed = 6;
   bool operator==(const PaletteSettings& other) const;
+  void FillGradient(int start, int end);
   int Length() const { return last - first + 1; }
   SDL_Color At(int slot, int phase) const {
     if (slot >= first && slot <= last) slot = first + (slot - first + phase) % Length();
@@ -115,6 +116,7 @@ class Controls : public InstrumentSettings {
   bool visible_ = true;
   Panel panel_ = Panel::Pattern;
   Drag drag_ = Drag::None;
+  bool gradient_armed_ = false;
   int colour_ = 1, channel_ = 0, range_anchor_ = 1;
   int line_slot_ = 0, line_slider_ = 0;
   int point_ = 0, level_ = 0;

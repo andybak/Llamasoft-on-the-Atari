@@ -256,7 +256,7 @@ collection's Trip-A-Tron.
    **Endpoint** starts at the canvas centre. Raise it to connect to an earlier position in the same
    stroke (20 ms per step). **Line hold** sets how long each emitted line stays visible and shares
    the smoothing delay with the other patterns. Use the minus and plus buttons for single steps.
-3. Click **Palette**, select a swatch and drag its RGB sliders to edit the colour. Drag across the lower swatches to choose a cycling range. Set its speed, pause it or reverse it. **Symmetry** toggles four-way
+3. Click **Palette**, select a swatch and drag its RGB sliders to edit the colour. Select **Fill gradient** and click a second swatch to blend all colours between the two endpoints. Drag across the lower swatches to choose a cycling range. Set its speed, pause it or reverse it. **Symmetry** toggles four-way
    reflection. Close the side panel with its cross, or press **Tab** to hide or restore all controls.
 4. **1 / 2 / 3** select Decay / Expandor / Line, **M** toggles reflection, **C** toggles cycling, and **Space**
    clears both the canvas and the recorded gesture. **F1** shows help, **F11** toggles fullscreen,
