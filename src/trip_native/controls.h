@@ -1,0 +1,67 @@
+#pragma once
+
+#include "gesture.h"
+#include "pattern.h"
+#include <SDL3/SDL.h>
+#include <array>
+
+namespace trip_native {
+
+inline constexpr std::array<SDL_Color, 16> palette = {{
+    {0, 0, 0, 255},
+    {31, 18, 83, 255},
+    {63, 30, 143, 255},
+    {95, 46, 207, 255},
+    {95, 92, 255, 255},
+    {45, 153, 246, 255},
+    {35, 202, 224, 255},
+    {85, 240, 198, 255},
+    {178, 255, 183, 255},
+    {255, 246, 184, 255},
+    {255, 201, 120, 255},
+    {255, 139, 89, 255},
+    {250, 80, 125, 255},
+    {212, 62, 172, 255},
+    {175, 93, 225, 255},
+    {255, 229, 255, 255},
+}};
+
+class Controls {
+ public:
+  explicit Controls(SDL_Renderer* renderer);
+  ~Controls();
+  void Resize(float width, float height);
+  void Draw(const Patterns& patterns, const Gesture& gesture, int phase, bool fullscreen);
+  bool Press(float x, float y, Patterns& patterns, Gesture& gesture, double now, SDL_Window* window);
+  void Move(float x, float y, Patterns& patterns);
+  void Release() { drag_ = Drag::None; }
+  void Select(Effect selected);
+  void ToggleUI();
+  SDL_FRect Canvas() const;
+  Effect effect = Effect::Expandor;
+  bool mirror = true, cycle = true, help = false;
+  int direction = 1, delay_ticks = 4;
+
+ private:
+  enum class Panel { None, Pattern, Palette };
+  enum class Drag { None, Vector, Delay };
+  void Text(float x, float y, const char* value, float size, SDL_Color colour);
+  void Fill(SDL_FRect rect, SDL_Color colour);
+  void Line(float x, float y, float end_x, float end_y, SDL_Color colour);
+  void DrawPanel(const Patterns& patterns, int phase);
+  SDL_FPoint Origin(const MovingPoint& point) const;
+  SDL_FPoint Tip(const MovingPoint& point) const;
+  SDL_FRect Grid() const;
+  SDL_FRect DockItem(int index) const;
+  float SliderY() const;
+  SDL_Renderer* renderer_;
+  SDL_Texture* font_ = nullptr;
+  std::array<int, 95> advances_{};
+  float width_ = 0, height_ = 0;
+  bool visible_ = true;
+  Panel panel_ = Panel::Pattern;
+  Drag drag_ = Drag::None;
+  int point_ = 0, level_ = 0;
+  SDL_FPoint grab_{};
+};
+}  // namespace trip_native

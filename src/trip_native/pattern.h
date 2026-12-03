@@ -1,10 +1,22 @@
 #pragma once
 
+#include <array>
 #include <vector>
 
 namespace trip_native {
 
 enum class Effect { Decay, Expandor };
+
+struct DecayPoint {
+  int level;
+  float dx, dy, width, height;
+  int colour;
+};
+
+struct MovingPoint {
+  float dx, dy, vx, vy;
+  int colour;
+};
 
 // Centres are fractions of the canvas, offsets and sizes are in original pattern units.
 struct Mark {
@@ -15,6 +27,18 @@ struct Mark {
 
 class Patterns {
  public:
+  std::vector<DecayPoint> decay = {
+      {0, 0, 0, 2, 2, 15},  {1, -2, 0, 2, 1, 14},  {1, 2, 0, 2, 1, 14}, {2, 0, -3, 1, 3, 13},
+      {2, 0, 3, 1, 3, 13},  {3, -4, -4, 2, 2, 12}, {3, 4, 4, 2, 2, 12}, {4, 4, -4, 2, 2, 11},
+      {4, -4, 4, 2, 2, 11}, {5, -8, 0, 3, 1, 10},  {5, 8, 0, 3, 1, 10},
+  };
+  static constexpr int kDecayLevels = 6;
+  std::array<MovingPoint, 4> expandor = {{
+      {0, -2, 0.75f, -2.5f, 15},
+      {2, 0, 2.5f, 0.75f, 14},
+      {0, 2, -0.75f, 2.5f, 13},
+      {-2, 0, -2.5f, -0.75f, 12},
+  }};
   void Start(Effect effect, float x, float y, double now, double smoothing_delay);
   void Sample(double now, std::vector<Mark>& marks);
   void Clear() { active_.clear(); }

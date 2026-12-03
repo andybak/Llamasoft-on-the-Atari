@@ -1,0 +1,344 @@
+#include "controls.h"
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace trip_native {
+namespace {
+constexpr float dock = 68, side = 248;
+constexpr SDL_Color panel_bg{22, 24, 32, 255}, dock_bg{29, 32, 42, 255}, field{13, 15, 22, 255};
+constexpr SDL_Color edge{56, 62, 76, 255}, muted{165, 174, 192, 255}, ink{237, 240, 248, 255};
+constexpr SDL_Color accent{112, 235, 216, 255}, dim{82, 90, 106, 255};
+constexpr SDL_Color points[] = {
+    {112, 235, 216, 255}, {244, 150, 184, 255}, {250, 197, 122, 255}, {172, 153, 255, 255}};
+enum DockItem { Pattern, Palette, Mirror, Loop, Screen, Count };
+bool Inside(float x, float y, SDL_FRect rect) {
+  return x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h;
+}
+void Colour(SDL_Renderer* r, SDL_Color c) { SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a); }
+void Dot(SDL_Renderer* r, float x, float y, int radius, SDL_Color c) {
+  Colour(r, c);
+  for (int i = -radius; i <= radius; ++i) {
+    const float half = std::sqrt(float(radius * radius - i * i));
+    SDL_RenderLine(r, x - half, y + i, x + half, y + i);
+  }
+}
+
+// Rasterise the Windows UI typeface once at double size for high-density displays.
+constexpr int cell = 48, columns = 16, atlas_w = cell * columns, atlas_h = cell * 6;
+SDL_Texture* MakeFont(SDL_Renderer* r, std::array<int, 95>& advances) {
+  HDC dc = CreateCompatibleDC(nullptr);
+  if (!dc) return nullptr;
+  BITMAPINFO info{};
+  info.bmiHeader = {sizeof(BITMAPINFOHEADER), atlas_w, -atlas_h, 1, 32, BI_RGB};
+  void* pixels = nullptr;
+  HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+  HFONT font = CreateFontW(-32, 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                           CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+  SDL_Texture* texture = nullptr;
+  if (bitmap && font) {
+    auto old_bitmap = SelectObject(dc, bitmap);
+    auto old_font = SelectObject(dc, font);
+    PatBlt(dc, 0, 0, atlas_w, atlas_h, BLACKNESS);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(255, 255, 255));
+    for (int i = 0; i < 95; ++i) {
+      wchar_t ch = wchar_t(32 + i);
+      SIZE sz{};
+      GetTextExtentPoint32W(dc, &ch, 1, &sz);
+      advances[i] = sz.cx;
+      TextOutW(dc, (i % columns) * cell, (i / columns) * cell, &ch, 1);
+    }
+    GdiFlush();
+    auto* rgba = static_cast<Uint32*>(pixels);
+    for (int i = 0; i < atlas_w * atlas_h; ++i) rgba[i] = ((rgba[i] & 255) << 24) | 0xffffff;
+    texture = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, atlas_w, atlas_h);
+    if (texture) {
+      SDL_UpdateTexture(texture, nullptr, pixels, atlas_w * 4);
+      SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+      SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_LINEAR);
+    }
+    SelectObject(dc, old_font);
+    SelectObject(dc, old_bitmap);
+  }
+  DeleteObject(font);
+  DeleteObject(bitmap);
+  DeleteDC(dc);
+  return texture;
+}
+}  // namespace
+
+Controls::Controls(SDL_Renderer* r) : renderer_(r) { font_ = MakeFont(r, advances_); }
+Controls::~Controls() { SDL_DestroyTexture(font_); }
+void Controls::Text(float x, float y, const char* value, float size, SDL_Color c) {
+  if (!font_) {
+    Colour(renderer_, c);
+    SDL_RenderDebugText(renderer_, x, y, value);
+    return;
+  }
+  SDL_SetTextureColorMod(font_, c.r, c.g, c.b);
+  const float scale = size / 32;
+  for (; *value; ++value) {
+    const int i = *value - 32;
+    if (i < 0 || i >= 95) continue;
+    SDL_FRect src{float(i % columns * cell), float(i / columns * cell), float(advances_[i]), cell};
+    SDL_FRect dst{x, y, src.w * scale, src.h * scale};
+    SDL_RenderTexture(renderer_, font_, &src, &dst);
+    x += advances_[i] * scale;
+  }
+}
+void Controls::Fill(SDL_FRect rect, SDL_Color c) {
+  Colour(renderer_, c);
+  SDL_RenderFillRect(renderer_, &rect);
+}
+void Controls::Line(float x, float y, float ex, float ey, SDL_Color c) {
+  Colour(renderer_, c);
+  SDL_RenderLine(renderer_, x, y, ex, ey);
+}
+void Controls::Resize(float w, float h) {
+  width_ = w;
+  height_ = h;
+}
+SDL_FRect Controls::Canvas() const {
+  return {0, 0, std::max(1.f, width_ - (visible_ && panel_ != Panel::None ? side : 0)),
+          std::max(1.f, height_ - (visible_ ? dock : 0))};
+}
+SDL_FRect Controls::Grid() const {
+  const float size = std::clamp(height_ - dock - 194, 100.f, side - 40);
+  return {width_ - side / 2 - size / 2, 80, size, size};
+}
+float Controls::SliderY() const { return Grid().y + Grid().h + 78; }
+SDL_FRect Controls::DockItem(int i) const {
+  constexpr float bounds[] = {0, .28f, .52f, .67f, .85f, 1};
+  return {width_ * bounds[i], height_ - dock, width_ * (bounds[i + 1] - bounds[i]), dock};
+}
+SDL_FPoint Controls::Origin(const MovingPoint& p) const {
+  auto g = Grid();
+  return {g.x + g.w * (.5f + p.dx / 14), g.y + g.h * (.5f + p.dy / 14)};
+}
+SDL_FPoint Controls::Tip(const MovingPoint& p) const {
+  auto a = Origin(p);
+  const float scale = Grid().w / 13;
+  return {a.x + p.vx * scale, a.y + p.vy * scale};
+}
+void Controls::Select(Effect selected) {
+  effect = selected;
+  panel_ = Panel::Pattern;
+  Release();
+}
+void Controls::ToggleUI() {
+  visible_ = !visible_;
+  Release();
+}
+
+void Controls::DrawPanel(const Patterns& patterns, int phase) {
+  const float left = width_ - side, x = left + 20;
+  Fill({left, 0, side, height_ - dock}, panel_bg);
+  Line(left, 0, left, height_ - dock, edge);
+  const bool decay = effect == Effect::Decay;
+  Text(x, 13, panel_ == Panel::Palette ? "Palette" : decay ? "Decay" : "Expandor", 23, ink);
+  Line(width_ - 32, 22, width_ - 22, 32, muted);
+  Line(width_ - 22, 22, width_ - 32, 32, muted);
+  const auto g = Grid();
+  if (panel_ == Panel::Palette) {
+    Text(x, 49, "Rotation range", 14, muted);
+    for (int i = 0; i < 15; ++i) {
+      float w = (side - 40) / 15;
+      Fill({x + w * i, 80, w + .5f, 40}, palette[1 + (i + phase) % 15]);
+    }
+    Fill({x, 144, side - 40, 36}, dock_bg);
+    Text(x + 12, 150, cycle ? "Pause cycling" : "Resume cycling", 15, ink);
+    Fill({x, 190, side - 40, 36}, dock_bg);
+    Text(x + 12, 196, direction == 1 ? "Direction   /   Forward" : "Direction   /   Reverse", 15, ink);
+    return;
+  }
+  Text(x, 49, decay ? "Click a cell to add or remove a point" : "Drag an arrowhead to set velocity", 13,
+       muted);
+  Fill(g, field);
+  const float cx = g.x + g.w / 2, cy = g.y + g.h / 2;
+  const int divisions = decay ? 19 : 8;
+  for (int i = 0; i <= divisions; ++i) {
+    float t = float(i) / divisions;
+    Line(g.x + t * g.w, g.y, g.x + t * g.w, g.y + g.h, dock_bg);
+    Line(g.x, g.y + t * g.h, g.x + g.w, g.y + t * g.h, dock_bg);
+  }
+  if (!decay) {
+    Line(cx, g.y, cx, g.y + g.h, edge);
+    Line(g.x, cy, g.x + g.w, cy, edge);
+    for (int i = 0; i < 4; ++i) {
+      auto a = Origin(patterns.expandor[i]), b = Tip(patterns.expandor[i]);
+      const auto c = points[i];
+      Line(a.x, a.y, b.x, b.y, c);
+      Dot(renderer_, a.x, a.y, 3, c);
+      const float len = std::hypot(b.x - a.x, b.y - a.y);
+      if (len > 5) {
+        const float ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
+        Line(b.x, b.y, b.x - 9 * ux + 4 * uy, b.y - 9 * uy - 4 * ux, c);
+        Line(b.x, b.y, b.x - 9 * ux - 4 * uy, b.y - 9 * uy + 4 * ux, c);
+      }
+      Dot(renderer_, b.x, b.y, i == point_ ? 5 : 4, c);
+    }
+  } else {
+    const float unit = g.w / 19;
+    for (auto p : patterns.decay)
+      if (p.level <= level_) {
+        Fill({cx + (p.dx - .5f) * unit, cy + (p.dy - .5f) * unit, unit, unit},
+             p.level == level_ ? accent : dim);
+      }
+  }
+  const int count = decay ? Patterns::kDecayLevels : 4;
+  const float tabw = g.w / count, ty = g.y + g.h + 8;
+  for (int i = 0; i < count; ++i) {
+    const bool selected = i == (decay ? level_ : point_);
+    const float tx = g.x + tabw * i;
+    Fill({tx, ty, tabw - 2, 26}, selected ? edge : dock_bg);
+    if (decay) {
+      for (auto p : patterns.decay)
+        if (p.level == i) Fill({tx + tabw / 2 + p.dx, ty + 13 + p.dy, 2, 2}, selected ? accent : muted);
+    } else {
+      Dot(renderer_, tx + tabw / 2, ty + 13, 4, points[i]);
+    }
+    if (selected) Fill({tx, ty + 24, tabw - 2, 2}, accent);
+  }
+  const float sy = SliderY();
+  Text(x, sy - 27, "Smoothing delay", 14, muted);
+  char value[16];
+  std::snprintf(value, sizeof(value), "%d ms", delay_ticks * 20);
+  Text(width_ - 67, sy - 27, value, 14, ink);
+  Fill({x, sy, side - 40, 3}, edge);
+  float knob = x + (side - 40) * (delay_ticks - 1) / 11;
+  Fill({x, sy, knob - x, 3}, accent);
+  Dot(renderer_, knob, sy + 1, 6, accent);
+}
+
+void Controls::Draw(const Patterns& patterns, const Gesture& gesture, int phase, bool fullscreen) {
+  if (!visible_) return;
+  if (panel_ != Panel::None) DrawPanel(patterns, phase);
+  const float y = height_ - dock;
+  Fill({0, y, width_, dock}, dock_bg);
+  Line(0, y, width_, y, edge);
+  const char* labels[] = {"Pattern", "Palette", "Symmetry", "Gesture", "Display"};
+  for (int i = 0; i < Count; ++i) {
+    auto b = DockItem(i);
+    if (i) Line(b.x, y + 10, b.x, y + dock - 10, edge);
+    Text(b.x + 12, y + 7, labels[i], 12, muted);
+    const float x = b.x + 12;
+    if (i == Pattern) {
+      float half = b.w / 2;
+      Text(x, y + 29, "Decay", 16, effect == Effect::Decay ? accent : muted);
+      Text(x + half, y + 29, "Expandor", 16, effect == Effect::Expandor ? accent : muted);
+      float bar = effect == Effect::Decay ? x : x + half;
+      Fill({bar, y + 54, effect == Effect::Decay ? 35.f : 62.f, 2}, accent);
+    } else if (i == Palette) {
+      const float sw = (b.w - 26) / 15;
+      for (int j = 0; j < 15; ++j) Fill({x + j * sw, y + 34, sw + .4f, 12}, palette[1 + (j + phase) % 15]);
+    } else {
+      const char* value = i == Mirror   ? (mirror ? "Four-way" : "Off")
+                          : i == Screen ? (fullscreen ? "Windowed" : "Fullscreen")
+                                        : (gesture.Recording() ? "Recording"
+                                           : gesture.Looping() ? "Stop loop"
+                                                               : "Loop last");
+      Text(x, y + 29, value, 16,
+           i == Loop && gesture.Empty()     ? dim
+           : i == Loop && gesture.Looping() ? accent
+                                            : ink);
+    }
+  }
+  if (help || gesture.Empty()) {
+    Text(18, 14, "Hold left mouse to paint", 16, muted);
+    if (help) {
+      Text(18, 40, "1 / 2   Pattern       L   Loop       M   Mirror", 14, muted);
+      Text(18, 60, "C   Cycle colours       Space   Clear", 14, muted);
+      Text(18, 80, "Tab   Hide controls       F11   Fullscreen       Esc   Quit", 14, muted);
+    }
+  }
+}
+
+bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, double now, SDL_Window* window) {
+  if (!visible_ || Inside(x, y, Canvas())) return false;
+  for (int i = 0; i < Count; ++i) {
+    const auto b = DockItem(i);
+    if (!Inside(x, y, b)) continue;
+    switch (i) {
+      case Pattern:
+        Select(x < b.x + b.w / 2 ? Effect::Decay : Effect::Expandor);
+        break;
+      case Palette:
+        panel_ = panel_ == Panel::Palette ? Panel::None : Panel::Palette;
+        break;
+      case Mirror:
+        mirror = !mirror;
+        break;
+      case Loop:
+        gesture.Toggle(now);
+        break;
+      case Screen:
+        SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
+        break;
+    }
+    return true;
+  }
+  const float left = width_ - side;
+  if (Inside(x, y, {width_ - 44, 8, 40, 40})) {
+    panel_ = Panel::None;
+    return true;
+  }
+  if (panel_ == Panel::Palette) {
+    if (Inside(x, y, {left + 20, 144, side - 40, 36})) cycle = !cycle;
+    if (Inside(x, y, {left + 20, 190, side - 40, 36})) direction = -direction;
+    return true;
+  }
+  auto g = Grid();
+  const bool decay = effect == Effect::Decay;
+  if (Inside(x, y, {g.x, g.y + g.h + 8, g.w, 26})) {
+    int count = decay ? Patterns::kDecayLevels : 4;
+    (decay ? level_ : point_) = std::min(count - 1, int((x - g.x) * count / g.w));
+  } else if (Inside(x, y, {left + 12, SliderY() - 10, side - 24, 24})) {
+    drag_ = Drag::Delay;
+    Move(x, y, patterns);
+  } else if (Inside(x, y, g)) {
+    if (decay) {
+      int dx = int((x - g.x) * 19 / g.w) - 9, dy = int((y - g.y) * 19 / g.h) - 9;
+      auto& pts = patterns.decay;
+      auto at = std::find_if(pts.begin(), pts.end(),
+                             [&](const auto& p) { return p.level == level_ && p.dx == dx && p.dy == dy; });
+      if (at == pts.end())
+        pts.push_back({level_, float(dx), float(dy), 1, 1, 15 - level_});
+      else
+        pts.erase(at);
+    } else {
+      float nearest = 12;
+      grab_ = {0, 0};
+      for (int offset = 0, first = point_; offset < 4; ++offset) {
+        int i = (first + offset) % 4;
+        auto tip = Tip(patterns.expandor[i]);
+        float dist = std::hypot(tip.x - x, tip.y - y);
+        if (dist < nearest) {
+          nearest = dist;
+          point_ = i;
+          grab_ = {tip.x - x, tip.y - y};
+        }
+      }
+      drag_ = Drag::Vector;
+      Move(x, y, patterns);
+    }
+  }
+  return true;
+}
+void Controls::Move(float x, float y, Patterns& patterns) {
+  if (drag_ == Drag::Delay) {
+    float t = std::clamp((x - width_ + side - 20) / (side - 40), 0.f, 1.f);
+    delay_ticks = 1 + int(std::round(t * 11));
+  } else if (drag_ == Drag::Vector) {
+    auto g = Grid();
+    auto& p = patterns.expandor[point_];
+    auto origin = Origin(p);
+    p.vx = (std::clamp(x + grab_.x, g.x + 5, g.x + g.w - 5) - origin.x) * 13 / g.w;
+    p.vy = (std::clamp(y + grab_.y, g.y + 5, g.y + g.h - 5) - origin.y) * 13 / g.h;
+  }
+}
+}  // namespace trip_native

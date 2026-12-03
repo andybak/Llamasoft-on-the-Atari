@@ -240,9 +240,16 @@ expires. Painting starts a pattern every 20 ms. The window draws at its output r
 Expandor motion interpolated between steps. Original pattern banks and KML shows still run in the
 collection's Trip-A-Tron.
 
-Hold the left mouse button and move to paint. Press **1** for Decay or **2** for Expandor. **M**
-toggles four-way reflection, **C** pauses or resumes palette cycling, and **Space** clears the canvas.
-**F1** shows the controls, **F11** toggles fullscreen, and **Esc** quits.
+1. Hold the left mouse button and move to paint. Release it and click **Loop last** (or press **L**).
+   The gesture repeats at the speed you drew it. Paint another stroke to replace the loop.
+2. Choose **Expandor** and drag a coloured arrowhead in the side panel to change that point's speed
+   and direction. Choose **Decay**, select a level thumbnail and click grid cells to add or remove
+   points. The smoothing slider sets the time between stages for new and replayed patterns.
+3. Click the **Palette** swatches to pause or reverse cycling. **Symmetry** toggles four-way
+   reflection. Close the side panel with its cross, or press **Tab** to hide or restore all controls.
+4. **1 / 2** select Decay / Expandor, **M** toggles reflection, **C** toggles cycling, and **Space**
+   clears both the canvas and the recorded gesture. **F1** shows help, **F11** toggles fullscreen,
+   and **Esc** quits. Edits and the recorded gesture last for the current session.
 
 ### Kinder on eyes and ears
 
