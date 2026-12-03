@@ -146,34 +146,36 @@ size_t ReadCompressed(void* buffer, size_t n, void* context) {
   return n;
 }
 
-bool ImportInstaller(const std::filesystem::path& path, PatternDefinitions& dest) {
+std::vector<uint8_t> ReadInstaller(const std::filesystem::path& path, std::string_view name) {
   auto data = ReadFile(path, 2 * 1024 * 1024);
   Bytes file(data);
-  // TRIP1.TOS is a self-extracting level-0 LHarc archive. Read only DEMO.PAT.
-  constexpr std::string_view member = "\\disk\\trip\\demo.pat", method = "-lh1-";
+  // TRIP1.TOS is a self-extracting level-0 LHarc archive. Members are stored under the original installation directory.
+  std::string member = "\\disk\\trip\\";
+  member += name;
+  constexpr std::string_view method = "-lh1-";
   auto at = std::search(file.begin(), file.end(), member.begin(), member.end());
-  if (at == file.end() || at - file.begin() < 22) return false;
+  if (at == file.end() || at - file.begin() < 22) return {};
   Bytes h = file.subspan(static_cast<size_t>(at - file.begin()) - 22);
   if (h.size() < 24 + member.size() || h[20] != 0 || h[21] != member.size() || h[0] != member.size() + 22 ||
       std::memcmp(h.data() + 2, method.data(), method.size()) != 0)
-    return false;
+    return {};
   auto little32 = [&](int p) {
     return uint32_t(h[p]) | (uint32_t(h[p + 1]) << 8) | (uint32_t(h[p + 2]) << 16) |
            (uint32_t(h[p + 3]) << 24);
   };
   const auto packed = little32(7), length = little32(11);
   const size_t header = 2 + h[0];
-  if (packed > h.size() - header || length < 792 || length > 1024 * 1024) return false;
+  if (packed > h.size() - header || length == 0 || length > 1024 * 1024) return {};
   Bytes input = h.subspan(header, packed);
   const auto& decoder = lha_lh1_decoder;
   // The upstream decoder's private state needs malloc alignment.
   std::unique_ptr<void, decltype(&std::free)> state(std::calloc(1, decoder.extra_size), &std::free);
-  if (!state || !decoder.init(state.get(), ReadCompressed, &input)) return false;
+  if (!state || !decoder.init(state.get(), ReadCompressed, &input)) return {};
   std::vector<uint8_t> decoded(length + decoder.max_read);
   size_t done = 0;
   while (done < length) {
     const auto n = decoder.read(state.get(), decoded.data() + done);
-    if (!n || n > length - done) return false;
+    if (!n || n > length - done) return {};
     done += n;
   }
   decoded.resize(length);
@@ -182,19 +184,25 @@ bool ImportInstaller(const std::filesystem::path& path, PatternDefinitions& dest
     crc ^= byte;
     for (int i = 0; i < 8; ++i) crc = (crc >> 1) ^ ((crc & 1) ? 0xa001 : 0);
   }
-  return crc == (h[header - 2] | (h[header - 1] << 8)) && Import(decoded, dest);
+  if (crc != (h[header - 2] | (h[header - 1] << 8))) return {};
+  return decoded;
 }
 }  // namespace
 
 bool LoadAtariPatterns(const std::filesystem::path& file, PatternDefinitions& patterns) {
   return Import(ReadFile(file, 1024 * 1024), patterns);
 }
-bool LoadStartupPatterns(const std::filesystem::path& dir, PatternDefinitions& patterns) {
-  for (const auto& root : {dir / "game" / "Trip-A-Tron", dir,
+std::vector<uint8_t> ReadAtariAsset(const std::filesystem::path& dir, std::string_view name) {
+  for (const auto& root : {dir, dir / "game" / "Trip-A-Tron",
                            dir.parent_path() / "Private" / "new" / "trip_a_t" / "TRIP_A_T.RON"}) {
-    if (LoadAtariPatterns(root / "DEMO.PAT", patterns) || ImportInstaller(root / "TRIP1.TOS", patterns))
-      return true;
+    auto bytes = ReadFile(root / name, 1024 * 1024);
+    if (!bytes.empty()) return bytes;
+    bytes = ReadInstaller(root / "TRIP1.TOS", name);
+    if (!bytes.empty()) return bytes;
   }
-  return false;
+  return {};
+}
+bool LoadStartupPatterns(const std::filesystem::path& dir, PatternDefinitions& patterns) {
+  return Import(ReadAtariAsset(dir, "demo.pat"), patterns);
 }
 }  // namespace trip_native
