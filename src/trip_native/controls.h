@@ -48,6 +48,7 @@ class Controls : public InstrumentSettings {
     PatternDefinitions patterns;
     InstrumentSettings settings;
     int level, point;
+    SDL_Point decay_cell;
   };
   std::optional<EditState> before_edit_;
   std::deque<EditState> undo_, redo_;
@@ -106,9 +107,11 @@ class Controls : public InstrumentSettings {
   int line_slot_ = 0, line_slider_ = 0;
   int point_ = 0, level_ = 0;
   SDL_Point rotation_pivot_{};
+  SDL_Point decay_pivot_{};
+  bool rotate_all_levels_ = true;
   RotationTarget rotation_target_ = RotationTarget::Both;
   int rotation_step_ = 1;
-  bool rotation_blocked_ = false;
+  RotationResult rotation_result_ = RotationResult::Applied;
   SDL_Point decay_cell_{};
   SDL_FPoint grab_{};
 };

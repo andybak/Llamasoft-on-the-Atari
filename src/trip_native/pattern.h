@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <optional>
 #include <vector>
 
 namespace trip_native {
@@ -31,6 +32,10 @@ struct MovingPoint {
 };
 
 enum class RotationTarget { Positions, Velocities, Both };
+enum class RotationResult { Applied, OutsideGrid, SharedCell };
+
+// Decay's editor grid has cell boundaries at half-integer pattern coordinates.
+int DecayCell(float coordinate);
 
 // Centres are fractions of the canvas, offsets and sizes are in original pattern units.
 struct Mark {
@@ -50,6 +55,7 @@ struct PatternDefinitions {
   int decay_levels = 6;
   bool InsertDecayLevel(int after, bool duplicate);
   bool RemoveDecayLevel(int level);
+  RotationResult RotateDecay(int sixteenths, int pivot_x, int pivot_y, std::optional<int> level);
   static constexpr int kMaxExpandorLifetime = 32;
   int expandor_lifetime = 10;  // Velocity steps after the initial plot.
   LinePattern line;

@@ -264,6 +264,11 @@ collection's Trip-A-Tron.
    the selection, duplicate the selected level or remove it. **Edit marks** returns to the selected
    grid. A pattern can have 1–16 levels. Each level lasts one smoothing delay, including empty levels.
 
+   In **Decay**, click **Rotate** and choose the current level or **All levels**. The grid previews
+   the marks in that selection. Click a cell to set the pivot, choose an angle, then click **Turn
+   left** or **Turn right**. Each mark keeps its size and colour as its centre moves. If two marks
+   on one level would share a cell or a centre would leave the grid, choose another angle or pivot.
+
    In **Line**, select a step in the repeating mask, then click a colour or **Gap**. Rotate the mask
    to shift its colours along the line. **Maximum length** limits how far it draws from your cursor.
    **Endpoint** starts at the canvas centre. Raise it to connect to an earlier position in the same

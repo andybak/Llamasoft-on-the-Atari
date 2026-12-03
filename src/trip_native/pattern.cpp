@@ -5,12 +5,20 @@
 #include <numbers>
 
 namespace trip_native {
-bool PatternDefinitions::RotateExpandor(int sixteenths, RotationTarget target, int pivot_x, int pivot_y) {
-  const double angle = sixteenths * (std::numbers::pi / 8);
-  // Exact coefficients at quarter turns also keep marks on the grid boundary reversible.
-  const double c = sixteenths % 4 ? std::cos(angle) : std::round(std::cos(angle));
-  const double s = sixteenths % 4 ? std::sin(angle) : std::round(std::sin(angle));
-  auto rotate = [&](float& x, float& y, int cx, int cy, float limit) {
+namespace {
+struct Rotation {
+  double c, s;
+  explicit Rotation(int sixteenths) {
+    const double angle = sixteenths * (std::numbers::pi / 8);
+    c = std::cos(angle);
+    s = std::sin(angle);
+    // Use exact quarter turns so points on the grid boundary stay reversible.
+    if (sixteenths % 4 == 0) {
+      c = std::round(c);
+      s = std::round(s);
+    }
+  }
+  bool Apply(float& x, float& y, int cx, int cy, float limit) const {
     const double dx = double(x) - cx, dy = double(y) - cy;
     const float rx = static_cast<float>(cx + c * dx - s * dy);
     const float ry = static_cast<float>(cy + s * dx + c * dy);
@@ -18,12 +26,35 @@ bool PatternDefinitions::RotateExpandor(int sixteenths, RotationTarget target, i
     x = rx;
     y = ry;
     return true;
-  };
+  }
+};
+}  // namespace
+
+int DecayCell(float coordinate) { return static_cast<int>(std::floor(double(coordinate) + .5)); }
+
+RotationResult PatternDefinitions::RotateDecay(int sixteenths, int pivot_x, int pivot_y,
+                                               std::optional<int> level) {
+  Rotation rotation(sixteenths);
+  auto rotated = decay;
+  std::array<std::array<bool, 19 * 19>, kMaxDecayLevels> occupied{};
+  for (auto& mark : rotated) {
+    if (level && mark.level != *level) continue;
+    if (!rotation.Apply(mark.dx, mark.dy, pivot_x, pivot_y, 9)) return RotationResult::OutsideGrid;
+    auto& cell = occupied[mark.level][(DecayCell(mark.dy) + 9) * 19 + DecayCell(mark.dx) + 9];
+    if (cell) return RotationResult::SharedCell;
+    cell = true;
+  }
+  decay.swap(rotated);
+  return RotationResult::Applied;
+}
+
+bool PatternDefinitions::RotateExpandor(int sixteenths, RotationTarget target, int pivot_x, int pivot_y) {
+  Rotation rotation(sixteenths);
   auto rotated = expandor;
   for (auto& point : rotated) {
-    if (target != RotationTarget::Velocities && !rotate(point.dx, point.dy, pivot_x, pivot_y, 6))
+    if (target != RotationTarget::Velocities && !rotation.Apply(point.dx, point.dy, pivot_x, pivot_y, 6))
       return false;
-    if (target != RotationTarget::Positions && !rotate(point.vx, point.vy, 0, 0, 13)) return false;
+    if (target != RotationTarget::Positions && !rotation.Apply(point.vx, point.vy, 0, 0, 13)) return false;
   }
   expandor.swap(rotated);
   return true;

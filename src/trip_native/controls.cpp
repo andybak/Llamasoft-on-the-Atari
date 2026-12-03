@@ -175,7 +175,7 @@ void Controls::PickDecayMark(float x, float y) {
 int Controls::SelectedDecayMark(const Patterns& patterns) const {
   const auto& pts = patterns.decay;
   auto it = std::find_if(pts.begin(), pts.end(), [&](const DecayPoint& p) {
-    return p.level == level_ && std::lround(p.dx) == decay_cell_.x && std::lround(p.dy) == decay_cell_.y;
+    return p.level == level_ && DecayCell(p.dx) == decay_cell_.x && DecayCell(p.dy) == decay_cell_.y;
   });
   return it == pts.end() ? -1 : int(it - pts.begin());
 }
@@ -200,7 +200,7 @@ SDL_FPoint Controls::Tip(const MovingPoint& p) const {
 }
 void Controls::BeginEdit(const Patterns& patterns) {
   EndEdit(patterns);
-  before_edit_.emplace(EditState{patterns, *this, level_, point_});
+  before_edit_.emplace(EditState{patterns, *this, level_, point_, decay_cell_});
 }
 
 void Controls::EndEdit(const Patterns& patterns) {
@@ -219,7 +219,9 @@ void Controls::ResetHistory() {
   level_ = 0;
   point_ = 0;
   rotation_pivot_ = {};
-  rotation_blocked_ = false;
+  decay_pivot_ = {};
+  decay_cell_ = {};
+  rotation_result_ = RotationResult::Applied;
   Release();
   before_edit_.reset();
   undo_.clear();
@@ -227,19 +229,20 @@ void Controls::ResetHistory() {
 }
 
 void Controls::UndoRedo(Patterns& patterns, bool redo) {
-  rotation_blocked_ = false;
+  rotation_result_ = RotationResult::Applied;
   gradient_armed_ = false;
   EndEdit(patterns);
   auto& from = redo ? redo_ : undo_;
   if (from.empty()) return;
   auto& to = redo ? undo_ : redo_;
-  to.push_back({patterns, *this, level_, point_});
+  to.push_back({patterns, *this, level_, point_, decay_cell_});
   static_cast<PatternDefinitions&>(patterns) = std::move(from.back().patterns);
   static_cast<InstrumentSettings&>(*this) = std::move(from.back().settings);
   level_ = from.back().level;
   point_ = from.back().point;
+  decay_cell_ = from.back().decay_cell;
   if (panel_ == Panel::Levels && effect != Effect::Decay) panel_ = Panel::Pattern;
-  if (panel_ == Panel::Rotation && effect != Effect::Expandor) panel_ = Panel::Pattern;
+  if (panel_ == Panel::Rotation && effect == Effect::Line) panel_ = Panel::Pattern;
   from.pop_back();
 }
 void Controls::Select(Effect selected) {
@@ -495,14 +498,25 @@ void Controls::DrawRotationTools(const Patterns& patterns) {
     Fill(bounds, selected ? edge : dock_bg);
     Text(bounds.x + 6, bounds.y + 5, label, 13, colour);
   };
-  const char* targets[] = {"Positions", "Velocities", "Both"};
-  for (int i = 0; i < 3; ++i) {
-    const bool selected = rotation_target_ == static_cast<RotationTarget>(i);
-    button(45, i, 3, targets[i], selected ? accent : ink, selected);
+  const bool decay = effect == Effect::Decay;
+  if (decay) {
+    char level[20];
+    std::snprintf(level, sizeof(level), "Level %d", level_ + 1);
+    button(45, 0, 2, level, rotate_all_levels_ ? ink : accent, !rotate_all_levels_);
+    button(45, 1, 2, "All levels", rotate_all_levels_ ? accent : ink, rotate_all_levels_);
+  } else {
+    const char* targets[] = {"Positions", "Velocities", "Both"};
+    for (int i = 0; i < 3; ++i) {
+      const bool selected = rotation_target_ == static_cast<RotationTarget>(i);
+      button(45, i, 3, targets[i], selected ? accent : ink, selected);
+    }
   }
-  if (rotation_target_ != RotationTarget::Velocities) {
-    const float px = g.x + g.w * (.5f + rotation_pivot_.x / 14.f);
-    const float py = g.y + g.h * (.5f + rotation_pivot_.y / 14.f);
+  const bool pivot_enabled = decay || rotation_target_ != RotationTarget::Velocities;
+  if (pivot_enabled) {
+    const auto pivot = decay ? decay_pivot_ : rotation_pivot_;
+    const float span = decay ? 19.f : 14.f;
+    const float px = g.x + g.w * (.5f + pivot.x / span);
+    const float py = g.y + g.h * (.5f + pivot.y / span);
     Line(px - 6, py, px + 6, py, ink);
     Line(px, py - 6, px, py + 6, ink);
   }
@@ -512,14 +526,22 @@ void Controls::DrawRotationTools(const Patterns& patterns) {
     const bool selected = rotation_step_ == (1 << i);
     button(y + 22, i, 4, angles[i], selected ? accent : ink, selected);
   }
-  const auto turn_colour = patterns.expandor.empty() ? dim : ink;
+  const bool has_marks =
+      decay ? std::any_of(patterns.decay.begin(), patterns.decay.end(),
+                          [&](const auto& mark) { return rotate_all_levels_ || mark.level == level_; })
+            : !patterns.expandor.empty();
+  const auto turn_colour = has_marks ? ink : dim;
   button(y + 58, 0, 2, "Turn left", turn_colour);
   button(y + 58, 1, 2, "Turn right", turn_colour);
-  const bool pivot_enabled = rotation_target_ != RotationTarget::Velocities;
   button(y + 96, 0, 2, "Centre pivot", pivot_enabled ? ink : dim);
-  button(y + 96, 1, 2, "Edit points", ink);
-  if (rotation_blocked_) {
-    Text(x, y + 131, "Turn exceeds the pattern limits", 13, points[2]);
+  button(y + 96, 1, 2, decay ? "Edit marks" : "Edit points", ink);
+  if (rotation_result_ == RotationResult::OutsideGrid) {
+    Text(x, y + 131, decay ? "Turn puts a mark off the grid" : "Turn exceeds the pattern limits", 13,
+         points[2]);
+  } else if (rotation_result_ == RotationResult::SharedCell) {
+    Text(x, y + 131, "Two marks would share a cell", 13, points[2]);
+  } else if (!has_marks) {
+    Text(x, y + 131, "No marks to rotate", 13, muted);
   } else if (pivot_enabled) {
     Text(x, y + 131, "Click the grid to set the pivot", 13, muted);
   }
@@ -528,22 +550,43 @@ void Controls::DrawRotationTools(const Patterns& patterns) {
 void Controls::PressRotation(float x, float y, Patterns& patterns) {
   const auto g = Grid();
   const float start = width_ - side + 20, row = g.y + g.h + 8;
-  rotation_blocked_ = false;
-  for (int i = 0; i < 3; ++i)
-    if (Inside(x, y, RotationButton(start, 45, i, 3))) rotation_target_ = static_cast<RotationTarget>(i);
+  const bool decay = effect == Effect::Decay;
+  rotation_result_ = RotationResult::Applied;
+  if (decay) {
+    for (int i = 0; i < 2; ++i)
+      if (Inside(x, y, RotationButton(start, 45, i, 2))) rotate_all_levels_ = i == 1;
+  } else {
+    for (int i = 0; i < 3; ++i)
+      if (Inside(x, y, RotationButton(start, 45, i, 3))) rotation_target_ = static_cast<RotationTarget>(i);
+  }
   for (int i = 0; i < 4; ++i)
     if (Inside(x, y, RotationButton(start, row + 22, i, 4))) rotation_step_ = 1 << i;
-  if (Inside(x, y, g) && rotation_target_ != RotationTarget::Velocities) {
-    rotation_pivot_.x = std::clamp(int(std::lround(((x - g.x) / g.w - .5f) * 14)), -6, 6);
-    rotation_pivot_.y = std::clamp(int(std::lround(((y - g.y) / g.h - .5f) * 14)), -6, 6);
+  const bool pivot_enabled = decay || rotation_target_ != RotationTarget::Velocities;
+  auto& pivot = decay ? decay_pivot_ : rotation_pivot_;
+  if (Inside(x, y, g) && pivot_enabled) {
+    if (decay) {
+      pivot = {int((x - g.x) * 19 / g.w) - 9, int((y - g.y) * 19 / g.h) - 9};
+    } else {
+      pivot.x = std::clamp(int(std::lround(((x - g.x) / g.w - .5f) * 14)), -6, 6);
+      pivot.y = std::clamp(int(std::lround(((y - g.y) / g.h - .5f) * 14)), -6, 6);
+    }
   }
   for (int i = 0; i < 2; ++i) {
-    if (Inside(x, y, RotationButton(start, row + 58, i, 2)) && !patterns.expandor.empty())
-      rotation_blocked_ = !patterns.RotateExpandor(i ? rotation_step_ : -rotation_step_, rotation_target_,
-                                                   rotation_pivot_.x, rotation_pivot_.y);
+    if (!Inside(x, y, RotationButton(start, row + 58, i, 2))) continue;
+    const int step = i ? rotation_step_ : -rotation_step_;
+    if (decay) {
+      const int selected = SelectedDecayMark(patterns);
+      rotation_result_ = patterns.RotateDecay(step, pivot.x, pivot.y,
+                                              rotate_all_levels_ ? std::nullopt : std::optional{level_});
+      if (selected >= 0 && rotation_result_ == RotationResult::Applied) {
+        const auto& mark = patterns.decay[selected];
+        decay_cell_ = {DecayCell(mark.dx), DecayCell(mark.dy)};
+      }
+    } else if (!patterns.RotateExpandor(step, rotation_target_, pivot.x, pivot.y)) {
+      rotation_result_ = RotationResult::OutsideGrid;
+    }
   }
-  if (Inside(x, y, RotationButton(start, row + 96, 0, 2)) && rotation_target_ != RotationTarget::Velocities)
-    rotation_pivot_ = {};
+  if (Inside(x, y, RotationButton(start, row + 96, 0, 2)) && pivot_enabled) pivot = {};
   if (Inside(x, y, RotationButton(start, row + 96, 1, 2))) panel_ = Panel::Pattern;
 }
 
@@ -668,8 +711,12 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
     return;
   }
   const int point_count = static_cast<int>(patterns.expandor.size());
-  if (decay) {
-    Text(x, 49, "Click to toggle. Right-click to edit.", 13, muted);
+  if (decay && panel_ != Panel::Rotation) {
+    Text(x, 41, "Click to toggle marks", 13, muted);
+    Text(x, 58, "Right-click to edit", 13, muted);
+    const auto button = PointAction(x, 3);
+    Fill(button, dock_bg);
+    Text(button.x + 6, button.y + 5, "Rotate", 13, ink);
   } else if (panel_ != Panel::Rotation) {
     for (int i = 0; i < 4; ++i) {
       const auto button = PointAction(x, i);
@@ -707,13 +754,13 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
   } else {
     const float unit = g.w / 19;
     for (const auto& p : patterns.decay) {
-      if (p.level > level_) continue;
+      if (panel_ == Panel::Rotation ? (!rotate_all_levels_ && p.level != level_) : p.level > level_) continue;
       SDL_FRect box{cx + (p.dx - p.width / 2) * unit, cy + (p.dy - p.height / 2) * unit, p.width * unit,
                     p.height * unit},
           clipped;
       if (!SDL_GetRectIntersectionFloat(&box, &g, &clipped)) continue;
-      auto c = shown[(p.colour - (level_ - p.level)) & 15];
-      if (p.level < level_) {
+      auto c = shown[panel_ == Panel::Rotation ? p.colour : (p.colour - (level_ - p.level)) & 15];
+      if (panel_ != Panel::Rotation && p.level < level_) {
         c.r /= 2;
         c.g /= 2;
         c.b /= 2;
@@ -722,8 +769,9 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
     }
     // Centres stay visible when marks overlap or use the background colour.
     for (const auto& p : patterns.decay)
-      if (p.level == level_) Dot(renderer_, cx + p.dx * unit, cy + p.dy * unit, 1, muted);
-    if (SelectedDecayMark(patterns) >= 0) {
+      if (p.level == level_ || (panel_ == Panel::Rotation && rotate_all_levels_))
+        Dot(renderer_, cx + p.dx * unit, cy + p.dy * unit, 1, muted);
+    if (panel_ != Panel::Rotation && SelectedDecayMark(patterns) >= 0) {
       SDL_FRect cell{cx + (decay_cell_.x - .5f) * unit, cy + (decay_cell_.y - .5f) * unit, unit, unit};
       Colour(renderer_, ink);
       SDL_RenderRect(renderer_, &cell);
@@ -987,15 +1035,15 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   auto g = Grid();
   const bool decay = effect == Effect::Decay;
   const int point_count = static_cast<int>(patterns.expandor.size());
+  if (Inside(x, y, PointAction(left + 20, 3)) && (decay || point_count)) {
+    rotation_result_ = RotationResult::Applied;
+    panel_ = Panel::Rotation;
+    return true;
+  }
   if (!decay) {
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 3; ++i) {
       if (!Inside(x, y, PointAction(left + 20, i))) continue;
       if (!PointActionEnabled(i, point_count)) return true;
-      if (i == 3) {
-        rotation_blocked_ = false;
-        panel_ = Panel::Rotation;
-        return true;
-      }
       auto& list = patterns.expandor;
       if (i == 2) {
         list.erase(list.begin() + point_);
