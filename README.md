@@ -232,12 +232,21 @@ Trip-A-Tron's harshest flashing palettes are calmed into gentle pulses.
 
 ### Standalone native Trip-A-Tron port
 
-Build the `tripatron` CMake target and launch `build\tripatron.exe`. This first part of the port runs
+Build the `tripatron` CMake target and launch `build\tripatron.exe`. The native instrument runs
 directly on Windows and needs no Atari disk. It implements three pattern types from the manual's Pattern
 Edit chapter. With the collection's Atari data present, it opens the original demo banks automatically. **Decay** adds successive levels and shifts the colours
 of the earlier points. **Expandor** moves each point along its own velocity vector until its lifetime
 expires. **Line** repeats a colour mask from the cursor towards the centre of the canvas. Continuous painting starts a pattern every 20 ms. The window draws at its output resolution, with
-Expandor motion interpolated between steps. The native player uses its own palette and gesture controls. The collection's Atari version also plays the original KML shows.
+Expandor motion interpolated between steps. The native player runs KML on eight channels at 50 ticks per second. Scripts use 320 × 200 coordinates and draw at the canvas resolution.
+
+#### Playing and editing KML
+
+1. Open **Files**, choose **KML scripts and examples**, then select **KMLDEMO**. Click **1** in the panel or press **1** on the keyboard to draw the first demo. The other labelled buttons run the programs assigned to those keys. **Stop** stops playback. **Unload** releases the keyboard assignments.
+2. Select **DEMO1**, **DEMO2** or **FOR1024K** for the other original sets. The example buttons read the collection's Trip-A-Tron data. To use your own files, click **Open...** and choose a `.KML` bank or an `.EWE` macro with its companion files.
+3. Click **Edit bank** to see the last triggered program. Select any of the 128 programs, edit its commands, and click **Apply and run**. Use **Key**, **Runs program** and **Channel** to change a binding. **Save bank as...** writes an Atari-format `.KML` file. Opening the editor with no bank loaded starts a blank bank.
+4. For MIDI-driven scripts, select the Windows MIDI input and output in the editor. `SYNTH` and `POLY` read notes and pitch bend. `SEND` and `LINK` exchange cursor positions between native players using a SysEx packet.
+
+#### Painting and pattern controls
 
 1. Hold the left mouse button and move to paint. Release it and click **Loop last** (or press **L**).
    The gesture repeats at the speed you drew it. Paint another stroke to replace the loop.
