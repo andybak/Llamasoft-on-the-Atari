@@ -233,10 +233,10 @@ Trip-A-Tron's harshest flashing palettes are calmed into gentle pulses.
 ### Standalone native Trip-A-Tron port
 
 Build the `tripatron` CMake target and launch `build\tripatron.exe`. This first part of the port runs
-directly on Windows and needs no Atari disk. It implements two pattern types from the manual's Pattern
+directly on Windows and needs no Atari disk. It implements three pattern types from the manual's Pattern
 Edit chapter, each with a new example pattern. **Decay** adds successive levels and shifts the colours
 of the earlier points. **Expandor** moves each point along its own velocity vector until its lifetime
-expires. Painting starts a pattern every 20 ms. The window draws at its output resolution, with
+expires. **Line** repeats a colour mask from the cursor towards the centre of the canvas. Painting starts a pattern every 20 ms. The window draws at its output resolution, with
 Expandor motion interpolated between steps. Original pattern banks and KML shows still run in the
 collection's Trip-A-Tron.
 
@@ -252,11 +252,11 @@ collection's Trip-A-Tron.
    grid. A pattern can have 1–16 levels. Each level lasts one smoothing delay, including empty levels.
 3. Click **Palette**, select a swatch and drag its RGB sliders to edit the colour. Drag across the lower swatches to choose a cycling range. Set its speed, pause it or reverse it. **Symmetry** toggles four-way
    reflection. Close the side panel with its cross, or press **Tab** to hide or restore all controls.
-4. **1 / 2** select Decay / Expandor, **M** toggles reflection, **C** toggles cycling, and **Space**
+4. **1 / 2 / 3** select Decay / Expandor / Line, **M** toggles reflection, **C** toggles cycling, and **Space**
    clears both the canvas and the recorded gesture. **F1** shows help, **F11** toggles fullscreen,
    and **Esc** quits.
 5. **Undo** and **Redo** in the editor header step through the last 64 edits. A slider or arrow drag counts as one edit. **Ctrl+Z** undoes and **Ctrl+Y** or **Ctrl+Shift+Z** redoes, including while a gesture loops. Opening a patch starts a fresh history.
-6. Open **Patch** in the bottom strip. **Save patch as** (**Ctrl+S**) stores both patterns, the palette,
+6. Open **Patch** in the bottom strip. **Save patch as** (**Ctrl+S**) stores all three patterns, the palette,
    cycle settings, active pattern, reflection and smoothing delay in a named `.tripatch` file. **Open patch**
    (**Ctrl+O**) recalls them. A recorded gesture stays in the session, so you can audition patches with the same stroke.
 

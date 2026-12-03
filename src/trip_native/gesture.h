@@ -22,7 +22,11 @@ class Gesture {
     start_ = now;
     recording_ = true;
   }
-  void Record(float x, float y, double now) { samples_.push_back({x, y, now - start_}); }
+  std::size_t Record(float x, float y, double now) {
+    samples_.push_back({x, y, now - start_});
+    return samples_.size() - 1;
+  }
+  const Sample& At(std::size_t index) const { return samples_[index]; }
   void Finish(double now) {
     if (!recording_) return;
     recording_ = false;
@@ -48,8 +52,8 @@ class Gesture {
       next_ = 0;
     }
     while (cycle_ + samples_[next_].time <= now) {
-      const auto& sample = samples_[next_++];
-      emit(sample.x, sample.y, cycle_ + sample.time);
+      emit(next_, cycle_ + samples_[next_].time);
+      ++next_;
       if (next_ == samples_.size()) Restart(cycle_ + length_);
     }
   }

@@ -42,8 +42,8 @@ bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& pattern
   if (!GetTempFileNameW(path.parent_path().c_str(), L"tat", 0, temporary)) return false;
   std::ofstream out{fs::path(temporary)};
   out.imbue(std::locale::classic());
-  out << std::setprecision(std::numeric_limits<double>::max_digits10) << "Trip-A-Tron 3\n"
-      << (ui.effect == Effect::Expandor) << ' ' << ui.mirror << ' ' << ui.delay_ticks << '\n'
+  out << std::setprecision(std::numeric_limits<double>::max_digits10) << "Trip-A-Tron 4\n"
+      << static_cast<int>(ui.effect) << ' ' << ui.mirror << ' ' << ui.delay_ticks << '\n'
       << ui.palette.first << ' ' << ui.palette.last << ' ' << ui.palette.speed << ' ' << ui.direction << ' '
       << ui.cycle << ' ' << std::fmod(phase, ui.palette.Length()) << '\n';
   for (auto c : ui.palette.colours) out << +c.r << ' ' << +c.g << ' ' << +c.b << '\n';
@@ -54,6 +54,9 @@ bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& pattern
   for (auto p : patterns.decay)
     out << p.level << ' ' << p.dx << ' ' << p.dy << ' ' << p.width << ' ' << p.height << ' ' << p.colour
         << '\n';
+  out << patterns.line.length << ' ' << patterns.line.trailback;
+  for (int colour : patterns.line.mask) out << ' ' << colour;
+  out << '\n';
   out.close();
   if (out && MoveFileExW(temporary, path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
     return true;
@@ -68,15 +71,17 @@ bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, double& p
   file.imbue(std::locale::classic());
   std::string magic;
   int version, delay, direction;
-  bool expandor, mirror, cycle;
+  int effect;
+  bool mirror, cycle;
   double new_phase;
   PaletteSettings palette;
-  if (!(file >> magic >> version) || magic != "Trip-A-Tron" || (version < 1 || version > 3) ||
-      !(file >> expandor >> mirror >> delay >> palette.first >> palette.last >> palette.speed >> direction >>
+  if (!(file >> magic >> version) || magic != "Trip-A-Tron" || (version < 1 || version > 4) ||
+      !(file >> effect >> mirror >> delay >> palette.first >> palette.last >> palette.speed >> direction >>
         cycle >> new_phase) ||
-      delay < 1 || delay > 12 || palette.first < 1 || palette.last > 15 || palette.first > palette.last ||
-      palette.speed < 1 || palette.speed > 24 || (direction != 1 && direction != -1) ||
-      !std::isfinite(new_phase) || new_phase < 0 || new_phase >= palette.Length())
+      effect < 0 || effect > (version < 4 ? 1 : 2) || delay < 1 || delay > 12 || palette.first < 1 ||
+      palette.last > 15 || palette.first > palette.last || palette.speed < 1 || palette.speed > 24 ||
+      (direction != 1 && direction != -1) || !std::isfinite(new_phase) || new_phase < 0 ||
+      new_phase >= palette.Length())
     return false;
   for (auto& c : palette.colours) {
     int r, g, b;
@@ -107,11 +112,19 @@ bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, double& p
         p.colour < 0 || p.colour > 15)
       return false;
   }
+  if (version >= 4) {
+    if (!(file >> loaded.line.length >> loaded.line.trailback) || loaded.line.length < 1 ||
+        loaded.line.length > LinePattern::kMaxLength || loaded.line.trailback < 0 ||
+        loaded.line.trailback > LinePattern::kMaxTrailback)
+      return false;
+    for (auto& colour : loaded.line.mask)
+      if (!(file >> colour) || colour < -1 || colour > 15) return false;
+  }
   file >> std::ws;
   if (!file.eof() || file.bad()) return false;
   patterns = std::move(loaded);
   ui.palette = palette;
-  ui.effect = expandor ? Effect::Expandor : Effect::Decay;
+  ui.effect = static_cast<Effect>(effect);
   ui.mirror = mirror;
   ui.delay_ticks = delay;
   ui.cycle = cycle;

@@ -42,13 +42,18 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
   SDL_FPoint last_pointer{};
   double pointer_time = previous;
   const bool vsync = SDL_SetRenderVSync(renderer, 1);
-  auto emit = [&](float x, float y, double when) {
-    patterns.Start(controls.effect, x, y, when, controls.delay_ticks * tick);
+  auto emit = [&](std::size_t index, double when) {
+    const auto& point = gesture.At(index);
+    float end_x = .5f, end_y = .5f;
+    if (controls.effect == Effect::Line && patterns.line.trailback) {
+      const auto lag = static_cast<std::size_t>(patterns.line.trailback);
+      const auto& tail = gesture.At(index - std::min(lag, index));
+      end_x = tail.x;
+      end_y = tail.y;
+    }
+    patterns.Start(controls.effect, point.x, point.y, when, controls.delay_ticks * tick, end_x, end_y);
   };
-  auto record = [&](float x, float y, double when) {
-    gesture.Record(x, y, when);
-    emit(x, y, when);
-  };
+  auto record = [&](float x, float y, double when) { emit(gesture.Record(x, y, when), when); };
   auto advance = [&](float x, float y, double when) {
     if (!gesture.Recording()) return;
     const auto canvas = controls.Canvas();
@@ -128,6 +133,9 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
             case SDLK_2:
               controls.Select(Effect::Expandor);
               break;
+            case SDLK_3:
+              controls.Select(Effect::Line);
+              break;
             case SDLK_M:
               controls.mirror = !controls.mirror;
               break;
@@ -169,15 +177,16 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
       if (palette_phase < 0) palette_phase += controls.palette.Length();
     }
     previous = now;
-    patterns.Sample(now, marks);
+
     int width, height;
     if (!SDL_GetRenderOutputSize(renderer, &width, &height)) return 1;
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
     SDL_RenderClear(renderer);
     const auto canvas = controls.Canvas();
     const float sx = float(width) / std::max(1, window_w), sy = float(height) / std::max(1, window_h);
-    DrawPatterns(renderer, int(std::round(canvas.w * sx)), int(std::round(canvas.h * sy)), marks,
-                 controls.palette, int(palette_phase), controls.mirror);
+    const int canvas_w = int(std::round(canvas.w * sx)), canvas_h = int(std::round(canvas.h * sy));
+    patterns.Sample(now, marks, canvas_w, canvas_h);
+    DrawPatterns(renderer, canvas_w, canvas_h, marks, controls.palette, int(palette_phase), controls.mirror);
     SDL_SetRenderScale(renderer, sx, sy);
     controls.Draw(patterns, gesture, int(palette_phase), SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
     SDL_SetRenderScale(renderer, 1, 1);

@@ -1,6 +1,7 @@
 #include "pattern.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace trip_native {
 bool PatternDefinitions::InsertDecayLevel(int after, bool duplicate) {
@@ -30,14 +31,18 @@ bool PatternDefinitions::RemoveDecayLevel(int level) {
   return true;
 }
 
-void Patterns::Start(Effect effect, float x, float y, double now, double smoothing_delay) {
-  active_.push_back({effect, x, y, now, smoothing_delay});
+void Patterns::Start(Effect effect, float x, float y, double now, double smoothing_delay, float end_x,
+                     float end_y) {
+  active_.push_back({effect, x, y, now, smoothing_delay, end_x, end_y});
 }
 
-void Patterns::Sample(double now, std::vector<Mark>& marks) {
+void Patterns::Sample(double now, std::vector<Mark>& marks, float canvas_width, float canvas_height) {
   marks.clear();
+  const float unit = std::min(canvas_width / 320, canvas_height / 200);
   std::erase_if(active_, [this, now](const Trace& trace) {
-    const int stages = trace.effect == Effect::Decay ? decay_levels : expandor_lifetime + 1;
+    const int stages = trace.effect == Effect::Decay  ? decay_levels
+                       : trace.effect == Effect::Line ? 1
+                                                      : expandor_lifetime + 1;
     return now >= trace.start + stages * trace.delay;
   });
   for (const Trace& trace : active_) {
@@ -48,6 +53,20 @@ void Patterns::Sample(double now, std::vector<Mark>& marks) {
         if (point.level > stage) continue;
         marks.push_back({trace.x, trace.y, point.dx, point.dy, point.width, point.height,
                          (point.colour - (stage - point.level)) & 15});
+      }
+    } else if (trace.effect == Effect::Line) {
+      if (unit <= 0) continue;
+      const float dx = (trace.end_x - trace.x) * canvas_width / unit,
+                  dy = (trace.end_y - trace.y) * canvas_height / unit;
+      // One mask slot per pixel along the longer axis, as on a raster line.
+      // The native canvas retains the fractional position on the other axis.
+      const int steps = int(std::ceil(std::max(std::abs(dx), std::abs(dy))));
+      const int count = std::min(line.length, steps + 1);
+      for (int i = 0; i < count; ++i) {
+        const int colour = line.mask[i % line.mask.size()];
+        if (colour < 0) continue;
+        const float t = steps ? float(i) / steps : 0;
+        marks.push_back({trace.x, trace.y, t * dx, t * dy, 1, 1, colour});
       }
     } else {
       // Colour steps on the original clock. Interpolate motion between velocity steps

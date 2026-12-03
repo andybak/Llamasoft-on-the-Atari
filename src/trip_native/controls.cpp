@@ -241,6 +241,7 @@ void Controls::DrawPanel(const Patterns& patterns, int phase) {
        panel_ == Panel::Levels    ? "Levels"
        : panel_ == Panel::Files   ? "Patches"
        : panel_ == Panel::Palette ? "Palette"
+       : effect == Effect::Line   ? "Line"
        : decay                    ? "Decay"
                                   : "Expandor",
        23, ink);
@@ -273,7 +274,7 @@ void Controls::DrawPanel(const Patterns& patterns, int phase) {
     return;
   }
   if (panel_ == Panel::Files) {
-    Text(x, 54, "Save both patterns and their settings", 12, muted);
+    Text(x, 54, "Save the patterns and their settings", 12, muted);
     Fill({x, 87, side - 40, 38}, dock_bg);
     Text(x + 12, 94, "Open patch...", 16, dialog_.valid() ? dim : ink);
     Fill({x, 135, side - 40, 38}, dock_bg);
@@ -313,6 +314,10 @@ void Controls::DrawPanel(const Patterns& patterns, int phase) {
     Text(x + 11, 323, cycle ? "Pause" : "Play", 15, ink);
     Fill({x + 106, 317, 102, 34}, dock_bg);
     Text(x + 117, 323, direction == 1 ? "Forward" : "Reverse", 15, ink);
+    return;
+  }
+  if (effect == Effect::Line) {
+    Text(x, 49, "Paint to draw towards the centre", 13, muted);
     return;
   }
   Text(x, 49, decay ? "Click to toggle. Right-click to edit." : "Drag a start square or arrowhead", 13,
@@ -438,11 +443,15 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, int phase,
     Text(b.x + 12, y + 7, labels[i], 12, muted);
     const float x = b.x + 12;
     if (i == Pattern) {
-      float half = b.w / 2;
-      Text(x, y + 29, "Decay", 16, effect == Effect::Decay ? accent : muted);
-      Text(x + half, y + 29, "Expandor", 16, effect == Effect::Expandor ? accent : muted);
-      float bar = effect == Effect::Decay ? x : x + half;
-      Fill({bar, y + 54, effect == Effect::Decay ? 35.f : 62.f, 2}, accent);
+      const char* names[] = {"Decay", "Expandor", "Line"};
+      const float offsets[] = {.05f, .36f, .77f};
+      const float widths[] = {36, 58, 25};
+      for (int n = 0; n < 3; ++n) {
+        const bool selected = static_cast<int>(effect) == n;
+        const float tx = b.x + b.w * offsets[n];
+        Text(tx, y + 29, names[n], 15, selected ? accent : muted);
+        if (selected) Fill({tx, y + 54, widths[n], 2}, accent);
+      }
     } else if (i == Palette) {
       const float sw = (b.w - 26) / 15;
       for (int j = 0; j < 15; ++j) Fill({x + j * sw, y + 34, sw + .4f, 12}, palette.At(j + 1, phase));
@@ -462,7 +471,7 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, int phase,
   if (help || gesture.Empty()) {
     Text(18, 14, "Hold left mouse to paint", 16, muted);
     if (help) {
-      Text(18, 40, "1 / 2   Pattern       L   Loop       M   Mirror", 14, muted);
+      Text(18, 40, "1 / 2 / 3   Pattern       L   Loop       M   Mirror", 14, muted);
       Text(18, 60, "C   Cycle colours       Space   Clear", 14, muted);
       Text(18, 80, "Tab   Hide controls       F11   Fullscreen       Esc   Quit", 14, muted);
     }
@@ -481,7 +490,7 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
     if (!Inside(x, y, b)) continue;
     switch (i) {
       case Pattern:
-        Select(x < b.x + b.w / 2 ? Effect::Decay : Effect::Expandor);
+        Select(x < b.x + .33f * b.w ? Effect::Decay : x < b.x + .74f * b.w ? Effect::Expandor : Effect::Line);
         break;
       case Palette:
         panel_ = panel_ == Panel::Palette ? Panel::None : Panel::Palette;
@@ -549,6 +558,7 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
     Move(x, y, patterns);
     return true;
   }
+  if (effect == Effect::Line) return true;
   auto g = Grid();
   const bool decay = effect == Effect::Decay;
   if (Inside(x, y, {g.x, g.y + g.h + 8, g.w, 26})) {

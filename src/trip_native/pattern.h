@@ -5,7 +5,17 @@
 
 namespace trip_native {
 
-enum class Effect { Decay, Expandor };
+enum class Effect { Decay, Expandor, Line };
+
+struct LinePattern {
+  bool operator==(const LinePattern&) const = default;
+  // -1 leaves the canvas visible through this step of the repeating mask.
+  std::array<int, 16> mask = {15, 14, 13, 12, -1, -1, 8, 8, 7, 6, -1, -1, 3, 3, 2, -1};
+  static constexpr int kMaxLength = 512;
+  int length = 320;
+  static constexpr int kMaxTrailback = 32;
+  int trailback = 0;  // Zero connects to the centre. Otherwise count back through this gesture.
+};
 
 struct DecayPoint {
   bool operator==(const DecayPoint&) const = default;
@@ -40,6 +50,7 @@ struct PatternDefinitions {
   bool RemoveDecayLevel(int level);
   static constexpr int kMaxExpandorLifetime = 32;
   int expandor_lifetime = 10;  // Velocity steps after the initial plot.
+  LinePattern line;
   std::array<MovingPoint, 4> expandor = {{
       {0, -2, 0.75f, -2.5f, 15},
       {2, 0, 2.5f, 0.75f, 14},
@@ -50,8 +61,9 @@ struct PatternDefinitions {
 
 class Patterns : public PatternDefinitions {
  public:
-  void Start(Effect effect, float x, float y, double now, double smoothing_delay);
-  void Sample(double now, std::vector<Mark>& marks);
+  void Start(Effect effect, float x, float y, double now, double smoothing_delay, float end_x = .5f,
+             float end_y = .5f);
+  void Sample(double now, std::vector<Mark>& marks, float canvas_width = 320, float canvas_height = 200);
   void Clear() { active_.clear(); }
 
  private:
@@ -59,6 +71,7 @@ class Patterns : public PatternDefinitions {
     Effect effect;
     float x, y;
     double start, delay;
+    float end_x, end_y;
   };
   std::vector<Trace> active_;
 };
