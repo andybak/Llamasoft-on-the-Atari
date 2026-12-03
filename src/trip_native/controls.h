@@ -77,10 +77,25 @@ class Controls : public InstrumentSettings {
   std::optional<EditState> before_edit_;
   std::deque<EditState> undo_, redo_;
   enum class Panel { None, Pattern, Palette, Files, Levels };
-  enum class Drag { None, MarkWidth, MarkHeight, Origin, Vector, Lifetime, Delay, Channel, Range, Speed };
+  enum class Drag {
+    None,
+    LineSlider,
+    MarkWidth,
+    MarkHeight,
+    Origin,
+    Vector,
+    Lifetime,
+    Delay,
+    Channel,
+    Range,
+    Speed
+  };
   void Text(float x, float y, const char* value, float size, SDL_Color colour);
   void Fill(SDL_FRect rect, SDL_Color colour);
   void Line(float x, float y, float end_x, float end_y, SDL_Color colour);
+  void DrawLinePanel(const LinePattern& line);
+  void PressLinePanel(float x, float y, Patterns& patterns);
+  void AdjustLineSlider(float x, int nudge, LinePattern& line);
   void DrawPanel(const Patterns& patterns, int phase);
   void DrawLevelThumbnail(const Patterns& patterns, int level, SDL_FRect bounds);
   SDL_FPoint Origin(const MovingPoint& point) const;
@@ -101,6 +116,7 @@ class Controls : public InstrumentSettings {
   Panel panel_ = Panel::Pattern;
   Drag drag_ = Drag::None;
   int colour_ = 1, channel_ = 0, range_anchor_ = 1;
+  int line_slot_ = 0, line_slider_ = 0;
   int point_ = 0, level_ = 0;
   SDL_Point decay_cell_{};
   SDL_FPoint grab_{};

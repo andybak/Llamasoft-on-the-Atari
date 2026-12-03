@@ -16,6 +16,9 @@ constexpr SDL_Color edge{56, 62, 76, 255}, muted{165, 174, 192, 255}, ink{237, 2
 constexpr SDL_Color accent{112, 235, 216, 255}, dim{82, 90, 106, 255};
 constexpr SDL_Color points[] = {
     {112, 235, 216, 255}, {244, 150, 184, 255}, {250, 197, 122, 255}, {172, 153, 255, 255}};
+constexpr int line_minimum[] = {1, 0, 1};
+constexpr int line_maximum[] = {LinePattern::kMaxLength, LinePattern::kMaxTrailback, 12};
+constexpr float line_track_width = 150;
 enum DockItem { Pattern, Palette, Mirror, Loop, Files, Screen, Count };
 bool Inside(float x, float y, SDL_FRect rect) {
   return x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h;
@@ -232,6 +235,101 @@ void Controls::DrawLevelThumbnail(const Patterns& patterns, int level, SDL_FRect
     if (SDL_GetRectIntersectionFloat(&bounds, &box, &clipped)) Fill(clipped, palette.colours[p.colour]);
   }
 }
+void Controls::DrawLinePanel(const LinePattern& line) {
+  const float x = width_ - side + 20;
+  Text(x, 45, "Repeating mask", 14, muted);
+  for (int i = 0; i < 16; ++i) {
+    const float tx = x + (i % 8) * 26, ty = 68 + (i / 8) * 26;
+    const int slot = line.mask[i];
+    Fill({tx, ty, 24, 22}, slot < 0 ? field : palette.colours[slot]);
+    if (slot < 0) Line(tx + 6, ty + 16, tx + 17, ty + 5, dim);
+    if (i == line_slot_) Fill({tx, ty + 22, 24, 2}, accent);
+  }
+  char label[48];
+  const int slot = line.mask[line_slot_];
+  if (slot < 0)
+    std::snprintf(label, sizeof(label), "Step %d    /    Gap", line_slot_ + 1);
+  else
+    std::snprintf(label, sizeof(label), "Step %d    /    Colour %02d", line_slot_ + 1, slot);
+  Text(x, 124, label, 14, ink);
+  Fill({x + 161, 120, 47, 24}, dock_bg);
+  Text(x + 170, 123, "Gap", 13, slot < 0 ? accent : ink);
+  for (int i = 0; i < 16; ++i) {
+    Fill({x + 13 * i, 152, 13, 15}, palette.colours[i]);
+    if (slot == i) Fill({x + 13 * i, 169, 13, 2}, accent);
+  }
+  Fill({x, 184, 100, 31}, dock_bg);
+  Text(x + 12, 189, "Rotate left", 14, ink);
+  Fill({x + 108, 184, 100, 31}, dock_bg);
+  Text(x + 119, 189, "Rotate right", 14, ink);
+
+  const int values[] = {line.length, line.trailback, delay_ticks};
+  const char* names[] = {"Maximum length", "Endpoint", "Line hold"};
+  for (int i = 0; i < 3; ++i) {
+    const float top = 221 + 42 * i, track = top + 26;
+    Text(x, top, names[i], 14, muted);
+    if (i == 0)
+      std::snprintf(label, sizeof(label), "%d pixels", values[i]);
+    else if (i == 1 && !values[i])
+      std::snprintf(label, sizeof(label), "Centre");
+    else if (i == 1)
+      std::snprintf(label, sizeof(label), "Trail %d ms", values[i] * 20);
+    else
+      std::snprintf(label, sizeof(label), "%d ms", values[i] * 20);
+    Text(x + 121, top, label, 14, ink);
+    const float fraction = float(values[i] - line_minimum[i]) / (line_maximum[i] - line_minimum[i]);
+    Fill({x, track - 8, 20, 18}, dock_bg);
+    Line(x + 6, track + 1, x + 14, track + 1, muted);
+    Fill({x + 29, track, line_track_width, 3}, edge);
+    Dot(renderer_, x + 29 + fraction * line_track_width, track + 1, 5, accent);
+    Fill({x + 188, track - 8, 20, 18}, dock_bg);
+    Line(x + 194, track + 1, x + 202, track + 1, muted);
+    Line(x + 198, track - 3, x + 198, track + 5, muted);
+  }
+}
+
+void Controls::AdjustLineSlider(float x, int nudge, LinePattern& line) {
+  int* values[] = {&line.length, &line.trailback, &delay_ticks};
+  int& value = *values[line_slider_];
+  const int lo = line_minimum[line_slider_], hi = line_maximum[line_slider_];
+  if (nudge)
+    value = std::clamp(value + nudge, lo, hi);
+  else {
+    const float t = std::clamp((x - (width_ - side + 49)) / line_track_width, 0.f, 1.f);
+    value = lo + int(std::round(t * (hi - lo)));
+  }
+}
+
+void Controls::PressLinePanel(float x, float y, Patterns& patterns) {
+  const float left = width_ - side + 20;
+  auto& mask = patterns.line.mask;
+  if (Inside(x, y, {left, 68, 208, 52})) {
+    line_slot_ = int((x - left) / 26) + 8 * int((y - 68) / 26);
+  } else if (Inside(x, y, {left + 161, 120, 47, 24})) {
+    mask[line_slot_] = -1;
+  } else if (Inside(x, y, {left, 150, 208, 23})) {
+    mask[line_slot_] = int((x - left) / 13);
+  } else if (Inside(x, y, {left, 184, 100, 31})) {
+    std::rotate(mask.begin(), mask.begin() + 1, mask.end());
+  } else if (Inside(x, y, {left + 108, 184, 100, 31})) {
+    std::rotate(mask.begin(), mask.end() - 1, mask.end());
+  } else {
+    for (int i = 0; i < 3; ++i) {
+      const float track = 247 + 42 * i;
+      if (!Inside(x, y, {left, track - 10, 208, 22})) continue;
+      line_slider_ = i;
+      if (x < left + 23)
+        AdjustLineSlider(x, -1, patterns.line);
+      else if (x >= left + 185)
+        AdjustLineSlider(x, 1, patterns.line);
+      else {
+        drag_ = Drag::LineSlider;
+        AdjustLineSlider(x, 0, patterns.line);
+      }
+      return;
+    }
+  }
+}
 void Controls::DrawPanel(const Patterns& patterns, int phase) {
   const float left = width_ - side, x = left + 20;
   Fill({left, 0, side, height_ - dock}, panel_bg);
@@ -317,7 +415,7 @@ void Controls::DrawPanel(const Patterns& patterns, int phase) {
     return;
   }
   if (effect == Effect::Line) {
-    Text(x, 49, "Paint to draw towards the centre", 13, muted);
+    DrawLinePanel(patterns.line);
     return;
   }
   Text(x, 49, decay ? "Click to toggle. Right-click to edit." : "Drag a start square or arrowhead", 13,
@@ -558,7 +656,10 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
     Move(x, y, patterns);
     return true;
   }
-  if (effect == Effect::Line) return true;
+  if (effect == Effect::Line) {
+    PressLinePanel(x, y, patterns);
+    return true;
+  }
   auto g = Grid();
   const bool decay = effect == Effect::Decay;
   if (Inside(x, y, {g.x, g.y + g.h + 8, g.w, 26})) {
@@ -615,7 +716,9 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
 }
 void Controls::Move(float x, float y, Patterns& patterns) {
   const float start = width_ - side + 20;
-  if (drag_ == Drag::MarkWidth || drag_ == Drag::MarkHeight) {
+  if (drag_ == Drag::LineSlider) {
+    AdjustLineSlider(x, 0, patterns.line);
+  } else if (drag_ == Drag::MarkWidth || drag_ == Drag::MarkHeight) {
     const int mark = SelectedDecayMark(patterns);
     if (mark < 0) return;
     const bool width = drag_ == Drag::MarkWidth;

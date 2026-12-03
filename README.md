@@ -250,6 +250,12 @@ collection's Trip-A-Tron.
    mark's centre to edit its colour, width and height. Click **Levels** to insert a blank level after
    the selection, duplicate the selected level or remove it. **Edit marks** returns to the selected
    grid. A pattern can have 1–16 levels. Each level lasts one smoothing delay, including empty levels.
+
+   In **Line**, select a step in the repeating mask, then click a colour or **Gap**. Rotate the mask
+   to shift its colours along the line. **Maximum length** limits how far it draws from your cursor.
+   **Endpoint** starts at the canvas centre. Raise it to connect to an earlier position in the same
+   stroke (20 ms per step). **Line hold** sets how long each emitted line stays visible and shares
+   the smoothing delay with the other patterns. Use the minus and plus buttons for single steps.
 3. Click **Palette**, select a swatch and drag its RGB sliders to edit the colour. Drag across the lower swatches to choose a cycling range. Set its speed, pause it or reverse it. **Symmetry** toggles four-way
    reflection. Close the side panel with its cross, or press **Tab** to hide or restore all controls.
 4. **1 / 2 / 3** select Decay / Expandor / Line, **M** toggles reflection, **C** toggles cycling, and **Space**
