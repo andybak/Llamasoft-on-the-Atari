@@ -19,7 +19,7 @@ constexpr SDL_Color points[] = {
     {112, 235, 216, 255}, {244, 150, 184, 255}, {250, 197, 122, 255}, {172, 153, 255, 255}};
 constexpr int line_minimum[] = {1, 0, 1};
 constexpr int line_maximum[] = {LinePattern::kMaxLength, LinePattern::kMaxTrailback, 12};
-constexpr float line_track_width = 150;
+constexpr float step_track_width = 150;
 enum DockItem { Pattern, Palette, Mirror, Loop, Files, Screen, Count };
 bool Inside(float x, float y, SDL_FRect rect) {
   return x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h;
@@ -191,6 +191,12 @@ void Controls::Select(Effect selected) {
   panel_ = Panel::Pattern;
   Release();
 }
+void Controls::ToggleTiming() {
+  panel_ = visible_ && panel_ == Panel::Timing ? Panel::None : Panel::Timing;
+  visible_ = true;
+  gradient_armed_ = false;
+  Release();
+}
 void Controls::ToggleUI() {
   gradient_armed_ = false;
   visible_ = !visible_;
@@ -275,13 +281,7 @@ void Controls::DrawLinePanel(const LinePattern& line) {
       std::snprintf(label, sizeof(label), "%d ms", values[i] * 20);
     Text(x + 121, top, label, 14, ink);
     const float fraction = float(values[i] - line_minimum[i]) / (line_maximum[i] - line_minimum[i]);
-    Fill({x, track - 8, 20, 18}, dock_bg);
-    Line(x + 6, track + 1, x + 14, track + 1, muted);
-    Fill({x + 29, track, line_track_width, 3}, edge);
-    Dot(renderer_, x + 29 + fraction * line_track_width, track + 1, 5, accent);
-    Fill({x + 188, track - 8, 20, 18}, dock_bg);
-    Line(x + 194, track + 1, x + 202, track + 1, muted);
-    Line(x + 198, track - 3, x + 198, track + 5, muted);
+    DrawStepSlider(x, track, fraction);
   }
 }
 
@@ -289,12 +289,23 @@ void Controls::AdjustLineSlider(float x, int nudge, LinePattern& line) {
   int* values[] = {&line.length, &line.trailback, &delay_ticks};
   int& value = *values[line_slider_];
   const int lo = line_minimum[line_slider_], hi = line_maximum[line_slider_];
-  if (nudge)
-    value = std::clamp(value + nudge, lo, hi);
-  else {
-    const float t = std::clamp((x - (width_ - side + 49)) / line_track_width, 0.f, 1.f);
-    value = lo + int(std::round(t * (hi - lo)));
-  }
+  value = StepSliderValue(x, nudge, value, lo, hi);
+}
+
+int Controls::StepSliderValue(float x, int nudge, int value, int lo, int hi) const {
+  if (nudge) return std::clamp(value + nudge, lo, hi);
+  const float t = std::clamp((x - (width_ - side + 49)) / step_track_width, 0.f, 1.f);
+  return lo + int(std::round(t * (hi - lo)));
+}
+
+void Controls::DrawStepSlider(float x, float track, float fraction) {
+  Fill({x, track - 8, 20, 18}, dock_bg);
+  Line(x + 6, track + 1, x + 14, track + 1, muted);
+  Fill({x + 29, track, step_track_width, 3}, edge);
+  Dot(renderer_, x + 29 + fraction * step_track_width, track + 1, 5, accent);
+  Fill({x + 188, track - 8, 20, 18}, dock_bg);
+  Line(x + 194, track + 1, x + 202, track + 1, muted);
+  Line(x + 198, track - 3, x + 198, track + 5, muted);
 }
 
 void Controls::PressLinePanel(float x, float y, Patterns& patterns) {
@@ -327,13 +338,64 @@ void Controls::PressLinePanel(float x, float y, Patterns& patterns) {
     }
   }
 }
-void Controls::DrawPanel(const Patterns& patterns, const PaletteColours& shown) {
+void Controls::AdjustTiming(float x, int nudge, bool rest) {
+  int& value = rest ? timing.off_ticks : timing.on_ticks;
+  const int next = StepSliderValue(x, nudge, value, 0, StrokeTiming::kMaxTicks);
+  if (value != next) {
+    value = next;
+    timing.enabled = true;
+  }
+}
+
+void Controls::DrawTimingPanel(const Gesture& gesture) {
+  const float x = width_ - side + 20;
+  const char* modes[] = {"Continuous", "Timed"};
+  for (int i = 0; i < 2; ++i) {
+    float tx = x + 106 * i;
+    bool selected = timing.enabled == bool(i);
+    Fill({tx, 54, 101, 33}, selected ? edge : dock_bg);
+    Text(tx + 10, 60, modes[i], 15, selected ? ink : muted);
+    if (selected) Fill({tx, 85, 101, 2}, accent);
+  }
+  char label[48];
+  for (int i = 0; i < 2; ++i) {
+    const int value = i == 0 ? timing.on_ticks : timing.off_ticks;
+    const float top = 110 + 60 * i;
+    Text(x, top, i == 0 ? "Paint" : "Rest", 15, ink);
+    std::snprintf(label, sizeof(label), "%d %s / %d ms", value, value == 1 ? "tick" : "ticks", value * 20);
+    Text(x + 95, top, label, 13, muted);
+    DrawStepSlider(x, top + 28, float(value) / StrokeTiming::kMaxTicks);
+  }
+  const bool continuous = !timing.enabled || timing.off_ticks == 0;
+  const int count = continuous ? 1 : timing.on_ticks + timing.off_ticks;
+  if (continuous)
+    std::snprintf(label, sizeof(label), "One pattern every 20 ms");
+  else if (timing.on_ticks == 0)
+    std::snprintf(label, sizeof(label), "Rest only");
+  else
+    std::snprintf(label, sizeof(label), "Cycle   /   %d ms", count * 20);
+  Text(x, 240, label, 15, ink);
+  const float cell = (side - 40) / count;
+  for (int i = 0; i < count; ++i) {
+    const float gap = std::min(2.f, cell * .15f);
+    Fill({x + cell * i, 268, cell - gap, 19}, timing.Emits(i) ? accent : edge);
+  }
+  if (auto sample = gesture.CurrentSample()) {
+    float tx = x + cell * (*sample % count);
+    Fill({tx, 290, std::max(2.f, cell - 1), 3}, ink);
+  }
+  Text(x, 310, "Each tick lasts 20 ms.", 13, muted);
+  Text(x, 330, "Press B to switch modes.", 13, muted);
+}
+
+void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const PaletteColours& shown) {
   const float left = width_ - side, x = left + 20;
   Fill({left, 0, side, height_ - dock}, panel_bg);
   Line(left, 0, left, height_ - dock, edge);
   const bool decay = effect == Effect::Decay;
   Text(x, 13,
-       panel_ == Panel::Levels    ? "Levels"
+       panel_ == Panel::Timing    ? "Timing"
+       : panel_ == Panel::Levels  ? "Levels"
        : panel_ == Panel::Files   ? "Patches"
        : panel_ == Panel::Palette ? "Palette"
        : effect == Effect::Line   ? "Line"
@@ -346,6 +408,10 @@ void Controls::DrawPanel(const Patterns& patterns, const PaletteColours& shown) 
   Line(width_ - 32, 22, width_ - 22, 32, muted);
   Line(width_ - 22, 22, width_ - 32, 32, muted);
   const auto g = Grid();
+  if (panel_ == Panel::Timing) {
+    DrawTimingPanel(gesture);
+    return;
+  }
   if (panel_ == Panel::Levels) {
     char label[32];
     std::snprintf(label, sizeof(label), "Decay level %d of %d", level_ + 1, patterns.decay_levels);
@@ -549,7 +615,7 @@ void Controls::DrawPanel(const Patterns& patterns, const PaletteColours& shown) 
 void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const PaletteColours& shown,
                     bool fullscreen) {
   if (!visible_) return;
-  if (panel_ != Panel::None) DrawPanel(patterns, shown);
+  if (panel_ != Panel::None) DrawPanel(patterns, gesture, shown);
   const float y = height_ - dock;
   Fill({0, y, width_, dock}, dock_bg);
   Line(0, y, width_, y, edge);
@@ -558,6 +624,11 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
     auto b = DockItem(i);
     if (i) Line(b.x, y + 10, b.x, y + dock - 10, edge);
     Text(b.x + 12, y + 7, labels[i], 12, muted);
+    if (i == Loop) {
+      const float tx = b.x + b.w - 52;
+      Fill({tx, y + 3, 46, 21}, panel_ == Panel::Timing ? edge : field);
+      Text(tx + 5, y + 5, "Timing", 12, panel_ == Panel::Timing ? accent : ink);
+    }
     const float x = b.x + 12;
     if (i == Pattern) {
       const char* names[] = {"Decay", "Expandor", "Line"};
@@ -589,8 +660,8 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
     Text(18, 14, "Hold left mouse to paint", 16, muted);
     if (help) {
       Text(18, 40, "1 / 2 / 3   Pattern       L   Loop       M   Mirror", 14, muted);
-      Text(18, 60, "B   Burst timing       C   Cycle colours       Space   Clear", 14, muted);
-      Text(18, 80, "Tab   Hide controls       F11   Fullscreen       Esc   Quit", 14, muted);
+      Text(18, 60, "B   Burst on/off       T   Timing       C   Cycle colours", 14, muted);
+      Text(18, 80, "Space   Clear       Tab   Hide UI       F11   Fullscreen       Esc   Quit", 14, muted);
     }
   }
 }
@@ -617,7 +688,10 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
         mirror = !mirror;
         break;
       case Loop:
-        gesture.Toggle(now);
+        if (Inside(x, y, {b.x + b.w - 55, b.y, 55, 27}))
+          ToggleTiming();
+        else
+          gesture.Toggle(now);
         break;
       case Files:
         panel_ = panel_ == Panel::Files ? Panel::None : Panel::Files;
@@ -635,6 +709,22 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   }
   if (panel_ == Panel::Pattern && effect == Effect::Decay && Inside(x, y, {left + 74, 8, 42, 35})) {
     panel_ = Panel::Levels;
+    return true;
+  }
+  if (panel_ == Panel::Timing) {
+    const float start = left + 20;
+    if (Inside(x, y, {start, 54, 101, 33}))
+      timing.enabled = false;
+    else if (Inside(x, y, {start + 106, 54, 101, 33}))
+      timing.enabled = true;
+    else
+      for (int i = 0; i < 2; ++i) {
+        if (!Inside(x, y, {start, 128.f + 60 * i, 208, 22})) continue;
+        int nudge = x < start + 23 ? -1 : x >= start + 185 ? 1 : 0;
+        if (!nudge) drag_ = i == 0 ? Drag::PaintTime : Drag::RestTime;
+        AdjustTiming(x, nudge, i == 1);
+        break;
+      }
     return true;
   }
   if (panel_ == Panel::Levels) {
@@ -745,7 +835,9 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
 }
 void Controls::Move(float x, float y, Patterns& patterns) {
   const float start = width_ - side + 20;
-  if (drag_ == Drag::LineSlider) {
+  if (drag_ == Drag::PaintTime || drag_ == Drag::RestTime) {
+    AdjustTiming(x, 0, drag_ == Drag::RestTime);
+  } else if (drag_ == Drag::LineSlider) {
     AdjustLineSlider(x, 0, patterns.line);
   } else if (drag_ == Drag::MarkWidth || drag_ == Drag::MarkHeight) {
     const int mark = SelectedDecayMark(patterns);

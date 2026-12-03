@@ -151,6 +151,10 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
             case SDLK_L:
               gesture.Toggle(when);
               break;
+            case SDLK_T:
+              gesture.Finish(when);
+              controls.ToggleTiming();
+              break;
             case SDLK_TAB:
               gesture.Finish(when);
               controls.ToggleUI();

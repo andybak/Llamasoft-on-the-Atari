@@ -243,7 +243,10 @@ collection's Trip-A-Tron.
 1. Hold the left mouse button and move to paint. Release it and click **Loop last** (or press **L**).
    The gesture repeats at the speed you drew it. Paint another stroke to replace the loop.
    **B** switches between continuous painting and burst timing. The default burst alternates one
-   paint tick with one rest tick. A new stroke or loop pass restarts the rhythm.
+   paint tick with one rest tick. Click **Timing** in the Gesture strip (or press **T**) to adjust
+   **Paint** and **Rest** in 20 ms ticks. Changing a duration switches to timed mode. Zero rest paints
+   continuously. Zero paint with a nonzero rest suppresses new patterns. The cycle display follows
+   the gesture, and each stroke or loop pass starts on its first tick.
 2. In **Expandor**, drag an arrowhead to change velocity or its hollow square to move the starting
    point. Select a point to set its starting colour. **Pattern lifetime** sets how many velocity steps
    the pattern takes.

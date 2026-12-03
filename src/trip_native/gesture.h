@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 namespace trip_native {
@@ -54,6 +55,10 @@ class Gesture {
   bool Recording() const { return recording_; }
   bool Looping() const { return looping_; }
   bool Empty() const { return samples_.empty(); }
+  std::optional<std::size_t> CurrentSample() const {
+    if (Empty() || (!recording_ && !looping_)) return std::nullopt;
+    return recording_ || next_ == 0 ? samples_.size() - 1 : next_ - 1;
+  }
 
   template <class Emit>
   void Play(double now, Emit emit) {

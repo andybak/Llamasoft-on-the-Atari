@@ -33,6 +33,7 @@ class Controls : public InstrumentSettings {
   void Release() { drag_ = Drag::None; }
   void Select(Effect selected);
   void ToggleUI();
+  void ToggleTiming();
   SDL_FRect Canvas() const;
   bool help = false;
   void BeginEdit(const Patterns& patterns);
@@ -48,10 +49,12 @@ class Controls : public InstrumentSettings {
   };
   std::optional<EditState> before_edit_;
   std::deque<EditState> undo_, redo_;
-  enum class Panel { None, Pattern, Palette, Files, Levels };
+  enum class Panel { None, Pattern, Palette, Files, Levels, Timing };
   enum class Drag {
     None,
     LineSlider,
+    PaintTime,
+    RestTime,
     MarkWidth,
     MarkHeight,
     Origin,
@@ -68,7 +71,11 @@ class Controls : public InstrumentSettings {
   void DrawLinePanel(const LinePattern& line);
   void PressLinePanel(float x, float y, Patterns& patterns);
   void AdjustLineSlider(float x, int nudge, LinePattern& line);
-  void DrawPanel(const Patterns& patterns, const PaletteColours& shown);
+  void DrawPanel(const Patterns& patterns, const Gesture& gesture, const PaletteColours& shown);
+  void DrawTimingPanel(const Gesture& gesture);
+  void DrawStepSlider(float x, float track, float fraction);
+  int StepSliderValue(float x, int nudge, int value, int lo, int hi) const;
+  void AdjustTiming(float x, int nudge, bool rest);
   void DrawLevelThumbnail(const Patterns& patterns, int level, SDL_FRect bounds);
   SDL_FPoint Origin(const MovingPoint& point) const;
   SDL_FPoint Tip(const MovingPoint& point) const;
