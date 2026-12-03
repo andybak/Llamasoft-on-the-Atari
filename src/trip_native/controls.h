@@ -3,6 +3,7 @@
 #include "gesture.h"
 #include "patch.h"
 #include "pattern.h"
+#include "symmetry.h"
 #include <SDL3/SDL.h>
 #include <array>
 #include <deque>
@@ -15,6 +16,7 @@ struct InstrumentSettings {
   StrokeTiming timing;
   Effect effect = Effect::Expandor;
   bool mirror = true, cycle = true;
+  int symmetry_mask = kFourWay;
   int delay_ticks = 4;
   bool operator==(const InstrumentSettings&) const = default;
 };

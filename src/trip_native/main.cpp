@@ -13,7 +13,7 @@ using trip_native::Mark;
 using trip_native::Patterns;
 
 void DrawPatterns(SDL_Renderer* renderer, int width, int height, const std::vector<Mark>& marks,
-                  const trip_native::PaletteColours& shown, bool mirror) {
+                  const trip_native::PaletteColours& shown, bool mirror, int symmetry_mask) {
   const float unit = std::min(width / 320.0f, height / 200.0f);
   for (const Mark& mark : marks) {
     const SDL_Color colour = shown[mark.colour];
@@ -21,14 +21,15 @@ void DrawPatterns(SDL_Renderer* renderer, int width, int height, const std::vect
     const SDL_FRect rect{mark.centre_x * width + (mark.dx - mark.width / 2) * unit,
                          mark.centre_y * height + (mark.dy - mark.height / 2) * unit, mark.width * unit,
                          mark.height * unit};
-    SDL_RenderFillRect(renderer, &rect);
-    if (mirror) {
-      const float x = width - rect.x - rect.w;
-      const float y = height - rect.y - rect.h;
-      const SDL_FRect copies[] = {
-          {x, rect.y, rect.w, rect.h}, {rect.x, y, rect.w, rect.h}, {x, y, rect.w, rect.h}};
-      SDL_RenderFillRects(renderer, copies, 3);
+    if (!mirror) {
+      SDL_RenderFillRect(renderer, &rect);
+      continue;
     }
+    SDL_FRect copies[8];
+    int count = 0;
+    for (int i = 0; i < 8; ++i)
+      if (symmetry_mask & (1 << i)) copies[count++] = trip_native::SymmetryCopy(rect, width, height, i);
+    if (count) SDL_RenderFillRects(renderer, copies, count);
   }
 }
 
@@ -192,7 +193,7 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
     const float sx = float(width) / std::max(1, window_w), sy = float(height) / std::max(1, window_h);
     const int canvas_w = int(std::round(canvas.w * sx)), canvas_h = int(std::round(canvas.h * sy));
     patterns.Sample(now, marks, canvas_w, canvas_h);
-    DrawPatterns(renderer, canvas_w, canvas_h, marks, shown, controls.mirror);
+    DrawPatterns(renderer, canvas_w, canvas_h, marks, shown, controls.mirror, controls.symmetry_mask);
     SDL_SetRenderScale(renderer, sx, sy);
     controls.Draw(patterns, gesture, shown, SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
     SDL_SetRenderScale(renderer, 1, 1);
