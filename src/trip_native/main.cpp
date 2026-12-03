@@ -44,6 +44,8 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
   double pointer_time = previous;
   const bool vsync = SDL_SetRenderVSync(renderer, 1);
   auto emit = [&](std::size_t index, double when) {
+    // Keep the whole cursor path for replay and Line trailback, including the rest ticks.
+    if (!controls.timing.Emits(index)) return;
     const auto& point = gesture.At(index);
     float end_x = .5f, end_y = .5f;
     if (controls.effect == Effect::Line && patterns.line.trailback) {
@@ -142,6 +144,9 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
               break;
             case SDLK_C:
               controls.cycle = !controls.cycle;
+              break;
+            case SDLK_B:
+              controls.timing.enabled = !controls.timing.enabled;
               break;
             case SDLK_L:
               gesture.Toggle(when);

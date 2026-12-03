@@ -7,6 +7,18 @@
 
 namespace trip_native {
 
+struct StrokeTiming {
+  static constexpr int kMaxTicks = 50;
+  int on_ticks = 1, off_ticks = 1;
+  bool enabled = false;
+  bool operator==(const StrokeTiming&) const = default;
+
+  bool Emits(std::size_t tick) const {
+    if (!enabled || off_ticks == 0) return true;
+    return tick % (on_ticks + off_ticks) < static_cast<std::size_t>(on_ticks);
+  }
+};
+
 // Store the source gesture before symmetry or the pattern transform. Replaying it
 // through the current instrument preserves its timing across edits.
 class Gesture {

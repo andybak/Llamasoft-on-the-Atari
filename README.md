@@ -236,12 +236,14 @@ Build the `tripatron` CMake target and launch `build\tripatron.exe`. This first 
 directly on Windows and needs no Atari disk. It implements three pattern types from the manual's Pattern
 Edit chapter, each with a new example pattern. **Decay** adds successive levels and shifts the colours
 of the earlier points. **Expandor** moves each point along its own velocity vector until its lifetime
-expires. **Line** repeats a colour mask from the cursor towards the centre of the canvas. Painting starts a pattern every 20 ms. The window draws at its output resolution, with
+expires. **Line** repeats a colour mask from the cursor towards the centre of the canvas. Continuous painting starts a pattern every 20 ms. The window draws at its output resolution, with
 Expandor motion interpolated between steps. Original pattern banks and KML shows still run in the
 collection's Trip-A-Tron.
 
 1. Hold the left mouse button and move to paint. Release it and click **Loop last** (or press **L**).
    The gesture repeats at the speed you drew it. Paint another stroke to replace the loop.
+   **B** switches between continuous painting and burst timing. The default burst alternates one
+   paint tick with one rest tick. A new stroke or loop pass restarts the rhythm.
 2. In **Expandor**, drag an arrowhead to change velocity or its hollow square to move the starting
    point. Select a point to set its starting colour. **Pattern lifetime** sets how many velocity steps
    the pattern takes.

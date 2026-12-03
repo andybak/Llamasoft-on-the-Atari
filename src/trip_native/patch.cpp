@@ -43,7 +43,7 @@ bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& pattern
   if (!GetTempFileNameW(path.parent_path().c_str(), L"tat", 0, temporary)) return false;
   std::ofstream out{fs::path(temporary)};
   out.imbue(std::locale::classic());
-  out << std::setprecision(std::numeric_limits<double>::max_digits10) << "Trip-A-Tron 5\n"
+  out << std::setprecision(std::numeric_limits<double>::max_digits10) << "Trip-A-Tron 6\n"
       << static_cast<int>(ui.effect) << ' ' << ui.mirror << ' ' << ui.delay_ticks << '\n'
       << ui.cycle << '\n';
   for (std::size_t i = 0; i < ui.palette.ranges.size(); ++i) {
@@ -61,7 +61,7 @@ bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& pattern
         << '\n';
   out << patterns.line.length << ' ' << patterns.line.trailback;
   for (int colour : patterns.line.mask) out << ' ' << colour;
-  out << '\n';
+  out << '\n' << ui.timing.enabled << ' ' << ui.timing.on_ticks << ' ' << ui.timing.off_ticks << '\n';
   out.close();
   if (out && MoveFileExW(temporary, path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
     return true;
@@ -80,7 +80,7 @@ bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, PalettePh
   PalettePhases new_phases{};
   PaletteSettings palette;
   if (!(file >> magic >> version >> effect >> mirror >> delay) || magic != "Trip-A-Tron" || version < 1 ||
-      version > 5 || effect < 0 || effect > (version < 4 ? 1 : 2) || delay < 1 || delay > 12)
+      version > 6 || effect < 0 || effect > (version < 4 ? 1 : 2) || delay < 1 || delay > 12)
     return false;
   if (version >= 5 && !(file >> cycle)) return false;
   const std::size_t range_count = version >= 5 ? palette.ranges.size() : 1;
@@ -133,10 +133,16 @@ bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, PalettePh
     for (auto& colour : loaded.line.mask)
       if (!(file >> colour) || colour < -1 || colour > 15) return false;
   }
+  StrokeTiming timing;
+  if (version >= 6 && (!(file >> timing.enabled >> timing.on_ticks >> timing.off_ticks) ||
+                       timing.on_ticks < 0 || timing.on_ticks > StrokeTiming::kMaxTicks ||
+                       timing.off_ticks < 0 || timing.off_ticks > StrokeTiming::kMaxTicks))
+    return false;
   file >> std::ws;
   if (!file.eof() || file.bad()) return false;
   patterns = std::move(loaded);
   ui.palette = palette;
+  ui.timing = timing;
   ui.effect = static_cast<Effect>(effect);
   ui.mirror = mirror;
   ui.delay_ticks = delay;

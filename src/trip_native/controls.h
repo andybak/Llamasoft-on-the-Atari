@@ -12,6 +12,7 @@ namespace trip_native {
 
 struct InstrumentSettings {
   PaletteSettings palette;
+  StrokeTiming timing;
   Effect effect = Effect::Expandor;
   bool mirror = true, cycle = true;
   int delay_ticks = 4;

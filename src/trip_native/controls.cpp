@@ -589,7 +589,7 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
     Text(18, 14, "Hold left mouse to paint", 16, muted);
     if (help) {
       Text(18, 40, "1 / 2 / 3   Pattern       L   Loop       M   Mirror", 14, muted);
-      Text(18, 60, "C   Cycle colours       Space   Clear", 14, muted);
+      Text(18, 60, "B   Burst timing       C   Cycle colours       Space   Clear", 14, muted);
       Text(18, 80, "Tab   Hide controls       F11   Fullscreen       Esc   Quit", 14, muted);
     }
   }
