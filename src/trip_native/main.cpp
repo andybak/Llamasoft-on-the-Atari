@@ -13,11 +13,10 @@ using trip_native::Mark;
 using trip_native::Patterns;
 
 void DrawPatterns(SDL_Renderer* renderer, int width, int height, const std::vector<Mark>& marks,
-                  int palette_offset, bool mirror) {
+                  const trip_native::PaletteSettings& palette, int palette_offset, bool mirror) {
   const float unit = std::min(width / 320.0f, height / 200.0f);
   for (const Mark& mark : marks) {
-    const int slot = mark.colour == 0 ? 0 : 1 + (mark.colour - 1 + palette_offset) % 15;
-    const SDL_Color colour = trip_native::palette[slot];
+    const SDL_Color colour = palette.At(mark.colour, palette_offset);
     SDL_SetRenderDrawColor(renderer, colour.r, colour.g, colour.b, 255);
     const SDL_FRect rect{mark.centre_x * width + (mark.dx - mark.width / 2) * unit,
                          mark.centre_y * height + (mark.dy - mark.height / 2) * unit, mark.width * unit,
@@ -151,8 +150,10 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
     }
     gesture.Play(now, emit);
     if (controls.cycle) {
-      palette_phase = std::fmod(palette_phase + controls.direction * 6 * (now - previous), 15);
-      if (palette_phase < 0) palette_phase += 15;
+      palette_phase =
+          std::fmod(palette_phase + controls.direction * controls.palette.speed * (now - previous),
+                    controls.palette.Length());
+      if (palette_phase < 0) palette_phase += controls.palette.Length();
     }
     previous = now;
     patterns.Sample(now, marks);
@@ -163,7 +164,7 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
     const auto canvas = controls.Canvas();
     const float sx = float(width) / std::max(1, window_w), sy = float(height) / std::max(1, window_h);
     DrawPatterns(renderer, int(std::round(canvas.w * sx)), int(std::round(canvas.h * sy)), marks,
-                 int(palette_phase), controls.mirror);
+                 controls.palette, int(palette_phase), controls.mirror);
     SDL_SetRenderScale(renderer, sx, sy);
     controls.Draw(patterns, gesture, int(palette_phase), SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
     SDL_SetRenderScale(renderer, 1, 1);

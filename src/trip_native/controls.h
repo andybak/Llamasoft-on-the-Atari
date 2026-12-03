@@ -7,24 +7,33 @@
 
 namespace trip_native {
 
-inline constexpr std::array<SDL_Color, 16> palette = {{
-    {0, 0, 0, 255},
-    {31, 18, 83, 255},
-    {63, 30, 143, 255},
-    {95, 46, 207, 255},
-    {95, 92, 255, 255},
-    {45, 153, 246, 255},
-    {35, 202, 224, 255},
-    {85, 240, 198, 255},
-    {178, 255, 183, 255},
-    {255, 246, 184, 255},
-    {255, 201, 120, 255},
-    {255, 139, 89, 255},
-    {250, 80, 125, 255},
-    {212, 62, 172, 255},
-    {175, 93, 225, 255},
-    {255, 229, 255, 255},
-}};
+struct PaletteSettings {
+  std::array<SDL_Color, 16> colours = {{
+      {0, 0, 0, 255},
+      {31, 18, 83, 255},
+      {63, 30, 143, 255},
+      {95, 46, 207, 255},
+      {95, 92, 255, 255},
+      {45, 153, 246, 255},
+      {35, 202, 224, 255},
+      {85, 240, 198, 255},
+      {178, 255, 183, 255},
+      {255, 246, 184, 255},
+      {255, 201, 120, 255},
+      {255, 139, 89, 255},
+      {250, 80, 125, 255},
+      {212, 62, 172, 255},
+      {175, 93, 225, 255},
+      {255, 229, 255, 255},
+  }};
+
+  int first = 1, last = 15, speed = 6;
+  int Length() const { return last - first + 1; }
+  SDL_Color At(int slot, int phase) const {
+    if (slot >= first && slot <= last) slot = first + (slot - first + phase) % Length();
+    return colours[slot];
+  }
+};
 
 class Controls {
  public:
@@ -38,13 +47,14 @@ class Controls {
   void Select(Effect selected);
   void ToggleUI();
   SDL_FRect Canvas() const;
+  PaletteSettings palette;
   Effect effect = Effect::Expandor;
   bool mirror = true, cycle = true, help = false;
   int direction = 1, delay_ticks = 4;
 
  private:
   enum class Panel { None, Pattern, Palette };
-  enum class Drag { None, Vector, Delay };
+  enum class Drag { None, Vector, Delay, Channel, Range, Speed };
   void Text(float x, float y, const char* value, float size, SDL_Color colour);
   void Fill(SDL_FRect rect, SDL_Color colour);
   void Line(float x, float y, float end_x, float end_y, SDL_Color colour);
@@ -61,6 +71,7 @@ class Controls {
   bool visible_ = true;
   Panel panel_ = Panel::Pattern;
   Drag drag_ = Drag::None;
+  int colour_ = 1, channel_ = 0, range_anchor_ = 1;
   int point_ = 0, level_ = 0;
   SDL_FPoint grab_{};
 };

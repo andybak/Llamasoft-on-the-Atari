@@ -145,15 +145,37 @@ void Controls::DrawPanel(const Patterns& patterns, int phase) {
   Line(width_ - 22, 22, width_ - 32, 32, muted);
   const auto g = Grid();
   if (panel_ == Panel::Palette) {
-    Text(x, 49, "Rotation range", 14, muted);
-    for (int i = 0; i < 15; ++i) {
-      float w = (side - 40) / 15;
-      Fill({x + w * i, 80, w + .5f, 40}, palette[1 + (i + phase) % 15]);
+    const float sw = (side - 40) / 15;
+    char label[40];
+    const auto c = palette.colours[colour_];
+    std::snprintf(label, sizeof(label), "Colour %02d     #%02X%02X%02X", colour_, c.r, c.g, c.b);
+    Text(x, 49, label, 14, ink);
+    for (int i = 1; i <= 15; ++i) {
+      const float start = x + (i - 1) * sw;
+      Fill({start, 74, sw + .4f, 23}, palette.colours[i]);
+      if (i == colour_) Fill({start, 100, sw, 3}, ink);
     }
-    Fill({x, 144, side - 40, 36}, dock_bg);
-    Text(x + 12, 150, cycle ? "Pause cycling" : "Resume cycling", 15, ink);
-    Fill({x, 190, side - 40, 36}, dock_bg);
-    Text(x + 12, 196, direction == 1 ? "Direction   /   Forward" : "Direction   /   Reverse", 15, ink);
+    const int channels[] = {c.r, c.g, c.b};
+    const char* names[] = {"R", "G", "B"};
+    for (int i = 0; i < 3; ++i) {
+      float y = 125.f + i * 27;
+      Text(x, y - 10, names[i], 13, muted);
+      Fill({x + 22, y, side - 100, 3}, edge);
+      Dot(renderer_, x + 22 + (side - 100) * channels[i] / 255.f, y + 1, 5, ink);
+      std::snprintf(label, sizeof(label), "%d", channels[i]);
+      Text(width_ - 47, y - 10, label, 13, ink);
+    }
+    Text(x, 203, "Drag across colours to set cycle range", 13, muted);
+    for (int i = 1; i <= 15; ++i) Fill({x + (i - 1) * sw, 228, sw + .4f, 18}, palette.At(i, phase));
+    Fill({x + (palette.first - 1) * sw, 249, palette.Length() * sw, 3}, accent);
+    std::snprintf(label, sizeof(label), "Cycle speed     %d steps/s", palette.speed);
+    Text(x, 263, label, 14, muted);
+    Fill({x, 291, side - 40, 3}, edge);
+    Dot(renderer_, x + (side - 40) * (palette.speed - 1) / 23, 292, 5, accent);
+    Fill({x, 317, 100, 34}, dock_bg);
+    Text(x + 11, 323, cycle ? "Pause" : "Play", 15, ink);
+    Fill({x + 106, 317, 102, 34}, dock_bg);
+    Text(x + 117, 323, direction == 1 ? "Forward" : "Reverse", 15, ink);
     return;
   }
   Text(x, 49, decay ? "Click a cell to add or remove a point" : "Drag an arrowhead to set velocity", 13,
@@ -235,7 +257,7 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, int phase,
       Fill({bar, y + 54, effect == Effect::Decay ? 35.f : 62.f, 2}, accent);
     } else if (i == Palette) {
       const float sw = (b.w - 26) / 15;
-      for (int j = 0; j < 15; ++j) Fill({x + j * sw, y + 34, sw + .4f, 12}, palette[1 + (j + phase) % 15]);
+      for (int j = 0; j < 15; ++j) Fill({x + j * sw, y + 34, sw + .4f, 12}, palette.At(j + 1, phase));
     } else {
       const char* value = i == Mirror   ? (mirror ? "Four-way" : "Off")
                           : i == Screen ? (fullscreen ? "Windowed" : "Fullscreen")
@@ -288,8 +310,24 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
     return true;
   }
   if (panel_ == Panel::Palette) {
-    if (Inside(x, y, {left + 20, 144, side - 40, 36})) cycle = !cycle;
-    if (Inside(x, y, {left + 20, 190, side - 40, 36})) direction = -direction;
+    const float start = left + 20;
+    auto slot = [&] { return std::clamp(1 + int((x - start) * 15 / (side - 40)), 1, 15); };
+    if (Inside(x, y, {start, 72, side - 40, 32})) {
+      colour_ = slot();
+    } else if (Inside(x, y, {start + 14, 112, side - 84, 81})) {
+      channel_ = std::clamp(int((y - 112) / 27), 0, 2);
+      drag_ = Drag::Channel;
+    } else if (Inside(x, y, {start, 225, side - 40, 30})) {
+      range_anchor_ = slot();
+      drag_ = Drag::Range;
+    } else if (Inside(x, y, {start - 5, 280, side - 30, 24})) {
+      drag_ = Drag::Speed;
+    } else if (Inside(x, y, {start, 317, 100, 34})) {
+      cycle = !cycle;
+    } else if (Inside(x, y, {start + 106, 317, 102, 34})) {
+      direction = -direction;
+    }
+    Move(x, y, patterns);
     return true;
   }
   auto g = Grid();
@@ -330,7 +368,18 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   return true;
 }
 void Controls::Move(float x, float y, Patterns& patterns) {
-  if (drag_ == Drag::Delay) {
+  const float start = width_ - side + 20;
+  if (drag_ == Drag::Range) {
+    const int end = std::clamp(1 + int((x - start) * 15 / (side - 40)), 1, 15);
+    palette.first = std::min(range_anchor_, end);
+    palette.last = std::max(range_anchor_, end);
+  } else if (drag_ == Drag::Channel) {
+    auto& c = palette.colours[colour_];
+    Uint8& component = channel_ == 0 ? c.r : channel_ == 1 ? c.g : c.b;
+    component = Uint8(std::round(255 * std::clamp((x - start - 22) / (side - 100), 0.f, 1.f)));
+  } else if (drag_ == Drag::Speed) {
+    palette.speed = 1 + int(std::round(23 * std::clamp((x - start) / (side - 40), 0.f, 1.f)));
+  } else if (drag_ == Drag::Delay) {
     float t = std::clamp((x - width_ + side - 20) / (side - 40), 0.f, 1.f);
     delay_ticks = 1 + int(std::round(t * 11));
   } else if (drag_ == Drag::Vector) {
