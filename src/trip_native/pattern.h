@@ -1,7 +1,9 @@
 #pragma once
 
 #include <array>
+#include <memory>
 #include <optional>
+#include <type_traits>
 #include <vector>
 
 namespace trip_native {
@@ -44,8 +46,8 @@ struct Mark {
   int colour;
 };
 
-struct PatternDefinitions {
-  bool operator==(const PatternDefinitions&) const = default;
+struct DecayPattern {
+  bool operator==(const DecayPattern&) const = default;
   std::vector<DecayPoint> decay = {
       {0, 0, 0, 2, 2, 15},  {1, -2, 0, 2, 1, 14},  {1, 2, 0, 2, 1, 14}, {2, 0, -3, 1, 3, 13},
       {2, 0, 3, 1, 3, 13},  {3, -4, -4, 2, 2, 12}, {3, 4, 4, 2, 2, 12}, {4, 4, -4, 2, 2, 11},
@@ -56,9 +58,16 @@ struct PatternDefinitions {
   bool InsertDecayLevel(int after, bool duplicate);
   bool RemoveDecayLevel(int level);
   RotationResult RotateDecay(int sixteenths, int pivot_x, int pivot_y, std::optional<int> level);
+  void ClearMarks() {
+    decay.clear();
+    decay_levels = 1;
+  }
+};
+
+struct ExpandorPattern {
+  bool operator==(const ExpandorPattern&) const = default;
   static constexpr int kMaxExpandorLifetime = 32;
   int expandor_lifetime = 10;  // Velocity steps after the initial plot.
-  LinePattern line;
   static constexpr int kMaxExpandorPoints = 16;
   bool RotateExpandor(int sixteenths, RotationTarget target, int pivot_x, int pivot_y);
   std::vector<MovingPoint> expandor = {
@@ -67,6 +76,72 @@ struct PatternDefinitions {
       {0, 2, -0.75f, 2.5f, 13},
       {-2, 0, -2.5f, -0.75f, 12},
   };
+  void ClearMarks() { expandor.clear(); }
+};
+
+struct LineDefinition {
+  bool operator==(const LineDefinition&) const = default;
+  LinePattern line;
+  void ClearMarks() { line.mask.fill(-1); }
+};
+
+constexpr int kPatternSlots = 64;
+
+// The editor works directly on the active definition. Inactive versions are immutable
+// so undo entries can share them, including large multi-level Decay patterns.
+template <class T>
+struct PatternBank : T {
+  int selected = 0;
+  std::vector<std::shared_ptr<const T>> slots{nullptr};
+  int Count() const { return static_cast<int>(slots.size()); }
+  const T& At(int index) const { return index == selected ? static_cast<const T&>(*this) : *slots[index]; }
+  bool operator==(const PatternBank& other) const {
+    if (static_cast<const T&>(*this) != static_cast<const T&>(other) || selected != other.selected ||
+        Count() != other.Count())
+      return false;
+    for (int i = 0; i < Count(); ++i)
+      if (slots[i] != other.slots[i] && *slots[i] != *other.slots[i]) return false;
+    return true;
+  }
+  void SelectSlot(int index) {
+    if (index == selected || index < 0 || index >= Count()) return;
+    slots[selected] = std::make_shared<const T>(static_cast<const T&>(*this));
+    static_cast<T&>(*this) = *slots[index];
+    slots[index].reset();
+    selected = index;
+  }
+  void Append(bool duplicate) {
+    if (Count() == kPatternSlots) return;
+    slots[selected] = std::make_shared<const T>(static_cast<const T&>(*this));
+    selected = Count();
+    slots.emplace_back();
+    if (!duplicate) {
+      static_cast<T&>(*this) = T{};
+      this->ClearMarks();
+    }
+  }
+  void RemoveSelected() {
+    if (Count() == 1) return;
+    slots.erase(slots.begin() + selected);
+    if (selected == Count()) --selected;
+    static_cast<T&>(*this) = *slots[selected];
+    slots[selected].reset();
+  }
+};
+
+using DecayBank = PatternBank<DecayPattern>;
+using ExpandorBank = PatternBank<ExpandorPattern>;
+using LineBank = PatternBank<LineDefinition>;
+struct PatternDefinitions : DecayBank, ExpandorBank, LineBank {
+  bool operator==(const PatternDefinitions&) const = default;
+  template <class Bank, class Self>
+  using BankReference = std::conditional_t<std::is_const_v<Self>, const Bank&, Bank&>;
+  template <class Self, class Action>
+  static decltype(auto) Visit(Self& self, Effect mode, Action action) {
+    if (mode == Effect::Decay) return action(static_cast<BankReference<DecayBank, Self>>(self));
+    if (mode == Effect::Expandor) return action(static_cast<BankReference<ExpandorBank, Self>>(self));
+    return action(static_cast<BankReference<LineBank, Self>>(self));
+  }
 };
 
 class Patterns : public PatternDefinitions {

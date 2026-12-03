@@ -32,8 +32,7 @@ struct Rotation {
 
 int DecayCell(float coordinate) { return static_cast<int>(std::floor(double(coordinate) + .5)); }
 
-RotationResult PatternDefinitions::RotateDecay(int sixteenths, int pivot_x, int pivot_y,
-                                               std::optional<int> level) {
+RotationResult DecayPattern::RotateDecay(int sixteenths, int pivot_x, int pivot_y, std::optional<int> level) {
   Rotation rotation(sixteenths);
   auto rotated = decay;
   std::array<std::array<bool, 19 * 19>, kMaxDecayLevels> occupied{};
@@ -48,7 +47,7 @@ RotationResult PatternDefinitions::RotateDecay(int sixteenths, int pivot_x, int 
   return RotationResult::Applied;
 }
 
-bool PatternDefinitions::RotateExpandor(int sixteenths, RotationTarget target, int pivot_x, int pivot_y) {
+bool ExpandorPattern::RotateExpandor(int sixteenths, RotationTarget target, int pivot_x, int pivot_y) {
   Rotation rotation(sixteenths);
   auto rotated = expandor;
   for (auto& point : rotated) {
@@ -60,7 +59,7 @@ bool PatternDefinitions::RotateExpandor(int sixteenths, RotationTarget target, i
   return true;
 }
 
-bool PatternDefinitions::InsertDecayLevel(int after, bool duplicate) {
+bool DecayPattern::InsertDecayLevel(int after, bool duplicate) {
   if (decay_levels >= kMaxDecayLevels || after < 0 || after >= decay_levels) return false;
   std::vector<DecayPoint> copies;
   auto insertion = decay.end();
@@ -78,7 +77,7 @@ bool PatternDefinitions::InsertDecayLevel(int after, bool duplicate) {
   return true;
 }
 
-bool PatternDefinitions::RemoveDecayLevel(int level) {
+bool DecayPattern::RemoveDecayLevel(int level) {
   if (decay_levels <= 1 || level < 0 || level >= decay_levels) return false;
   std::erase_if(decay, [level](const DecayPoint& p) { return p.level == level; });
   for (auto& p : decay)
