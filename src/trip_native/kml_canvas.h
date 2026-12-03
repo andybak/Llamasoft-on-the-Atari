@@ -25,6 +25,7 @@ class KmlCanvas {
   void Morph(int source, int first, int count, const Map* start, const Map* end);
   void Picture(int source, bool foreground, bool immediate = true);
   void Present(SDL_Renderer* renderer, const PaletteColours& colours);
+  void WritePixels(void* pixels, int pitch, const PaletteColours& colours) const;
   void Image(int page, std::span<const uint8_t> indices, bool merge);
   int logical() const { return logical_; }
   int displayed() const { return display_; }

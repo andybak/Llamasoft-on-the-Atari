@@ -127,8 +127,13 @@ SDL_Texture* MakeFont(SDL_Renderer* r, std::array<int, 95>& advances) {
 }
 }  // namespace
 
-Controls::Controls(SDL_Renderer* r) : renderer_(r) { font_ = MakeFont(r, advances_); }
-Controls::~Controls() { SDL_DestroyTexture(font_); }
+Controls::Controls(SDL_Renderer* r) : renderer_(r) {
+  if (r) font_ = MakeFont(r, advances_);
+}
+Controls::~Controls() {
+  preview_stop_.request_stop();
+  if (font_) SDL_DestroyTexture(font_);
+}
 void Controls::Text(float x, float y, const char* value, float size, SDL_Color c) {
   if (!font_) {
     Colour(renderer_, c);
@@ -159,9 +164,10 @@ void Controls::Resize(float w, float h) {
   height_ = h;
 }
 SDL_FRect Controls::Canvas() const {
-  return {0, 0, std::max(1.f, width_ - (visible_ && panel_ != Panel::None ? side : 0)),
+  return {0, 0, std::max(1.f, width_ - (visible_ && panel_ != Panel::None ? PanelWidth() : 0)),
           std::max(1.f, height_ - (visible_ ? dock : 0))};
 }
+float Controls::PanelWidth() const { return panel_ == Panel::Scripts ? 344.f : side; }
 SDL_FRect Controls::Grid() const {
   const float size = std::clamp(height_ - dock - 268, 100.f, side - 40);
   return {width_ - side / 2 - size / 2, 80, size, size};
@@ -326,68 +332,155 @@ void Controls::FinishPatch(Patterns& patterns, PalettePhases& phases) {
   patch_status_ = saving_ ? (ok ? "Patch saved" : "Could not save patch")
                           : (ok ? "Patch loaded" : "Could not read patch");
 }
+void Controls::DrawThumbnail(const KmlBinding& bind, SDL_FRect box) {
+  Fill(box, field);
+  if (bind.symmetry) {
+    for (int i = 0; i < 8; ++i) {
+      if (!(bind.symmetry & (1 << i))) continue;
+      int index = (i & ~1) | ((i ^ (i >> 1)) & 1);
+      auto a = SymmetryCopy({62, 16, 1, 1}, box.w, box.h, index);
+      auto b = SymmetryCopy({68, 24, 1, 1}, box.w, box.h, index);
+      auto c = SymmetryCopy({65, 27, 1, 1}, box.w, box.h, index);
+      Line(box.x + a.x, box.y + a.y, box.x + b.x, box.y + b.y, accent);
+      Line(box.x + b.x, box.y + b.y, box.x + c.x, box.y + c.y, accent);
+    }
+    return;
+  }
+  if (bind.kind == PreviewKind::Control) {
+    const float x = box.x + box.w / 2, y = box.y + box.h / 2;
+    if (bind.title == "Load next bank") {
+      Line(x - 6, y - 9, x + 4, y, muted);
+      Line(x + 4, y, x - 6, y + 9, muted);
+      Line(x + 8, y - 9, x + 8, y + 9, muted);
+    } else if (bind.title.find("lear") != std::string::npos) {
+      SDL_FRect screen{x - 13, y - 8, 26, 16};
+      Colour(renderer_, muted);
+      SDL_RenderRect(renderer_, &screen);
+      Line(x - 13, y + 8, x + 13, y - 8, muted);
+    } else if (bind.title == "Select second symmetry") {
+      Text(x - 5, y - 13, "2", 20, accent);
+    } else {
+      Fill({x - 7, y - 7, 14, 14}, muted);
+    }
+    return;
+  }
+  const int key = bind.program + 128 * (bind.channel + 1);
+  auto it = thumbnails_.find(key);
+  if (it != thumbnails_.end()) {
+    if (it->second)
+      SDL_RenderTexture(renderer_, it->second.get(), nullptr, &box);
+    else
+      Text(box.x + 6, box.y + 18, "No preview", 12, muted);
+  } else {
+    Text(box.x + 8, box.y + 18, "Rendering...", 12, muted);
+    if (!pending_preview_.valid()) {
+      pending_thumbnail_ = key;
+      pending_revision_ = gallery_revision_;
+      pending_preview_ = scripts.Preview(bind, preview_stop_.get_token());
+    }
+  }
+}
 void Controls::ScriptPanel(float left, const SDL_FPoint* press, SDL_Window* window) {
-  const float x = left + 20, width = side - 40;
-  auto button = [&](float dx, float y, float w, const char* label, bool active = false) {
+  const float x = left + 16, width = PanelWidth() - 32;
+  auto button = [&](float dx, float y, float w, const char* label, bool active = false, bool enabled = true) {
     SDL_FRect box{x + dx, y, w, 25};
-    if (press) return Inside(press->x, press->y, box);
-    Fill(box, dock_bg);
-    Text(box.x + 6, y + 3, label, 13, active ? accent : ink);
+    if (press) return enabled && Inside(press->x, press->y, box);
+    Fill(box, active ? edge : dock_bg);
+    if (active) Fill({box.x, y + 23, w, 2}, accent);
+    Text(box.x + 7, y + 3, label, 13, !enabled ? dim : active ? accent : ink);
     return false;
   };
+  if (gallery_revision_ != scripts.BankRevision()) {
+    preview_stop_.request_stop();
+    preview_stop_ = {};
+    thumbnails_.clear();
+    gallery_revision_ = scripts.BankRevision();
+    script_page_ = 0;
+  }
+  if (!press && pending_preview_.valid() &&
+      pending_preview_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    auto image = pending_preview_.get();
+    if (pending_revision_ == gallery_revision_) {
+      PreviewTexture texture(nullptr, SDL_DestroyTexture);
+      if (!image.pixels.empty()) {
+        texture.reset(SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC,
+                                        image.width, image.height));
+        if (texture) {
+          SDL_UpdateTexture(texture.get(), nullptr, image.pixels.data(), image.width * sizeof(SDL_Color));
+          SDL_SetTextureScaleMode(texture.get(), SDL_SCALEMODE_LINEAR);
+        }
+      }
+      thumbnails_.emplace(pending_thumbnail_, std::move(texture));
+    }
+  }
   for (int i = 0; i < 4; ++i) {
-    if (button((i % 2) * (width / 2), 48 + (i / 2) * 29, width / 2 - 4, KmlPlayer::examples[i],
+    if (button(i * width / 4, 48, width / 4 - 3, KmlPlayer::examples[i],
                scripts.name == KmlPlayer::examples[i])) {
       scripts.LoadExample(i);
-      script_page_ = 0;
       return;
     }
   }
-  if (button(0, 109, width / 3 - 3, "Open...")) {
+  if (button(0, 80, 74, "Open...")) {
     BrowsePatch(window, false);
     return;
   }
-  if (button(width / 3, 109, width / 3 - 3, "Edit bank")) {
+  if (button(78, 80, 78, "Edit bank")) {
     scripts.Edit(window);
     return;
   }
-  if (button(2 * width / 3, 109, width / 3 - 3, "Unload")) {
+  if (button(width - 65, 80, 65, "Unload", false, !scripts.name.empty())) {
     scripts.Unload();
-    script_page_ = 0;
     return;
   }
-  if (!scripts.machine.error.empty() && !press) Text(x, 139, scripts.machine.error.c_str(), 11, accent);
-  if (scripts.name.empty()) {
-    if (!press && scripts.machine.error.empty()) Text(x, 151, "Choose a bank or edit a new one.", 13, muted);
+  if (!scripts.machine.error.empty() && !press) Text(x, 108, scripts.machine.error.c_str(), 12, accent);
+  if (scripts.name.empty() || scripts.bindings.empty()) {
+    if (!press)
+      Text(x, 145,
+           scripts.name.empty() ? "Choose a bank or edit a new one." : "No keys assigned in this bank.", 14,
+           muted);
     return;
   }
-  if (!press) Text(x, 160, scripts.name.c_str(), 15, ink);
-  if (button(width - 64, 156, 64, "Stop")) {
+  if (!press) {
+    std::string header = scripts.name + "  /  " + std::to_string(scripts.bindings.size()) + " keys";
+    Text(x, 132, header.c_str(), 14, muted);
+  }
+  if (button(width - 56, 128, 56, "Stop")) {
     scripts.Stop();
     return;
   }
-  const int rows = std::max(1, int((height_ - dock - 226) / 28)), per_page = 3 * rows;
-  int pages = std::max(1, (int(scripts.bindings.size()) + per_page - 1) / per_page);
+  constexpr int top = 161, row = 76;
+  const int per_page = std::max(1, int((height_ - dock - top - 34) / row));
+  const int count = int(scripts.bindings.size());
+  const int pages = (count + per_page - 1) / per_page;
   script_page_ = std::clamp(script_page_, 0, pages - 1);
-  for (int cell = 0; cell < per_page; ++cell) {
-    int i = script_page_ * per_page + cell;
-    if (i >= int(scripts.bindings.size())) break;
-    const auto& bind = scripts.bindings[i];
-    auto label = bind.label;
-    if (label.size() > 9) label.resize(9);
-    if (button((cell % 3) * width / 3, 187 + (cell / 3) * 28, width / 3 - 3, label.c_str())) {
+  int first = script_page_ * per_page;
+  for (int cell = 0; cell < per_page && first + cell < count; ++cell) {
+    const auto& bind = scripts.bindings[first + cell];
+    const float y = float(top + cell * row);
+    SDL_FRect thumb{x, y + 5, 96, 60};
+    if (!press) {
+      DrawThumbnail(bind, thumb);
+      Text(x + 107, y, bind.title.c_str(), 15, ink);
+      std::string key = "Key  " + bind.label;
+      Text(x + 107, y + 20, key.c_str(), 12, muted);
+      Line(x, y + row - 4, x + width, y + row - 4, edge);
+    }
+    if (button(107, y + 39, 47, "Play") || (press && Inside(press->x, press->y, thumb))) {
       scripts.Trigger(bind);
+      return;
+    }
+    if (button(160, y + 39, 79, "View KML")) {
+      scripts.Edit(window, &bind);
       return;
     }
   }
   if (pages > 1) {
-    float y = 190 + rows * 28;
-    if (button(0, y, 55, "Back")) --script_page_;
-    if (button(width - 55, y, 55, "Next")) ++script_page_;
+    float y = height_ - dock - 30;
+    if (button(0, y, 58, "Back", false, script_page_ > 0)) --script_page_;
+    if (button(width - 58, y, 58, "Next", false, script_page_ + 1 < pages)) ++script_page_;
     if (!press) {
-      char label[32];
-      std::snprintf(label, sizeof(label), "%d / %d", script_page_ + 1, pages);
-      Text(x + 76, y + 3, label, 13, muted);
+      std::string page = std::to_string(script_page_ + 1) + " / " + std::to_string(pages);
+      Text(x + width / 2 - 15, y + 4, page.c_str(), 13, muted);
     }
   }
 }
@@ -804,8 +897,8 @@ void Controls::PressBank(float x, float y, Patterns& patterns) {
 }
 
 void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const PaletteColours& shown) {
-  const float left = width_ - side, x = left + 20;
-  Fill({left, 0, side, height_ - dock}, panel_bg);
+  const float left = width_ - PanelWidth(), x = left + 20;
+  Fill({left, 0, PanelWidth(), height_ - dock}, panel_bg);
   Line(left, 0, left, height_ - dock, edge);
   const bool decay = effect == Effect::Decay;
   Text(x, 13,
@@ -814,7 +907,7 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
        : panel_ == Panel::Symmetry ? "Symmetry"
        : panel_ == Panel::Timing   ? "Timing"
        : panel_ == Panel::Levels   ? "Levels"
-       : panel_ == Panel::Scripts  ? "KML scripts"
+       : panel_ == Panel::Scripts  ? "KML example browser"
        : panel_ == Panel::Files    ? "Files"
        : panel_ == Panel::Palette  ? "Palette"
        : effect == Effect::Line    ? "Line"
@@ -1192,7 +1285,7 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
     }
     return true;
   }
-  const float left = width_ - side;
+  const float left = width_ - PanelWidth();
   if (Inside(x, y, {width_ - 44, 8, 40, 40})) {
     panel_ = Panel::None;
     return true;
@@ -1248,7 +1341,10 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
     return true;
   }
   if (panel_ == Panel::Files) {
-    if (Inside(x, y, {left + 20, 215, side - 40, 38})) panel_ = Panel::Scripts;
+    if (Inside(x, y, {left + 20, 215, side - 40, 38})) {
+      panel_ = Panel::Scripts;
+      if (scripts.name.empty()) scripts.LoadExample(0);
+    }
     if (Inside(x, y, {left + 20, 87, side - 40, 38})) BrowsePatch(window, false);
     if (Inside(x, y, {left + 20, 135, side - 40, 38})) BrowsePatch(window, true);
     return true;

@@ -319,6 +319,29 @@ void KmlCanvas::Image(int id, std::span<const uint8_t> pixels, bool merge) {
   }
   dirty_ = true;
 }
+void KmlCanvas::WritePixels(void* ptr, int pitch, const PaletteColours& pal) const {
+  static const Page empty;
+  auto found = pages_.find(display_);
+  const auto& page = found == pages_.end() ? empty : found->second;
+  for (int y = 0; y < height_; ++y) {
+    auto row = reinterpret_cast<SDL_Color*>(static_cast<uint8_t*>(ptr) + size_t(y) * pitch);
+    for (int x = 0; x < width_; x += 64) {
+      int key = Key(x, y), n = std::min(64, width_ - x), offset = Index(x, y);
+      auto base = page.find(key);
+      const uint8_t* line = base == page.end() ? nullptr : base->second->data() + offset;
+      auto overlay = display_ == logical_ ? effects_.find(key) : effects_.end();
+      if (overlay == effects_.end()) {
+        if (!line)
+          std::fill_n(row + x, n, pal[0]);
+        else
+          for (int i = 0; i < n; ++i) row[x + i] = pal[line[i]];
+      } else {
+        const auto* animated = overlay->second->data() + offset;
+        for (int i = 0; i < n; ++i) row[x + i] = pal[animated[i] ? animated[i] - 1 : line ? line[i] : 0];
+      }
+    }
+  }
+}
 void KmlCanvas::Present(SDL_Renderer* r, const PaletteColours& pal) {
   if (!width_ || !height_) return;
   if (!texture_) {
@@ -331,25 +354,7 @@ void KmlCanvas::Present(SDL_Renderer* r, const PaletteColours& pal) {
     void* ptr = nullptr;
     int pitch = 0;
     if (!SDL_LockTexture(texture_.get(), nullptr, &ptr, &pitch)) return;
-    auto& page = pages_[display_];
-    for (int y = 0; y < height_; ++y) {
-      auto row = reinterpret_cast<SDL_Color*>(static_cast<uint8_t*>(ptr) + size_t(y) * pitch);
-      for (int x = 0; x < width_; x += 64) {
-        int key = Key(x, y), n = std::min(64, width_ - x), offset = Index(x, y);
-        auto base = page.find(key);
-        const uint8_t* line = base == page.end() ? nullptr : base->second->data() + offset;
-        auto overlay = display_ == logical_ ? effects_.find(key) : effects_.end();
-        if (overlay == effects_.end()) {
-          if (!line)
-            std::fill_n(row + x, n, pal[0]);
-          else
-            for (int i = 0; i < n; ++i) row[x + i] = pal[line[i]];
-        } else {
-          const auto* animated = overlay->second->data() + offset;
-          for (int i = 0; i < n; ++i) row[x + i] = pal[animated[i] ? animated[i] - 1 : line ? line[i] : 0];
-        }
-      }
-    }
+    WritePixels(ptr, pitch, pal);
     SDL_UnlockTexture(texture_.get());
     previous_ = pal;
     dirty_ = false;

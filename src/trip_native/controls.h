@@ -116,6 +116,14 @@ class Controls : public InstrumentSettings {
   int line_slot_ = 0, line_slider_ = 0;
   int point_ = 0, level_ = 0;
   int bank_page_ = 0, script_page_ = 0;
+  float PanelWidth() const;
+  using PreviewTexture = std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)>;
+  std::map<int, PreviewTexture> thumbnails_;
+  unsigned gallery_revision_ = 0, pending_revision_ = 0;
+  int pending_thumbnail_ = -1;
+  std::future<KmlThumbnail> pending_preview_;
+  std::stop_source preview_stop_;
+  void DrawThumbnail(const KmlBinding& binding, SDL_FRect bounds);
   void ScriptPanel(float left, const SDL_FPoint* press, SDL_Window* window);
   SDL_Point rotation_pivot_{};
   SDL_Point decay_pivot_{};

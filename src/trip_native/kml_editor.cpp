@@ -9,7 +9,7 @@ namespace trip_native {
 namespace {
 struct Editor {
   KmlBank bank;
-  int program = 0, input = -1, output = -1;
+  int program = 0, keySlot = -1, input = -1, output = -1;
   HWND window{};
   std::vector<int> keySlots;
   HFONT font{};
@@ -66,7 +66,8 @@ struct Editor {
       Select(id, 1 + (id == ID_MIDI_IN ? input : output));
     }
     Select(ID_PROGRAM, program);
-    Select(ID_KEY, 0);
+    auto key = std::find(keySlots.begin(), keySlots.end(), keySlot);
+    Select(ID_KEY, key == keySlots.end() ? 0 : int(key - keySlots.begin()));
     ShowKey();
     font = CreateFontW(-MulDiv(11, GetDpiForWindow(window), 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                        ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH,
@@ -155,10 +156,11 @@ INT_PTR CALLBACK Dialog(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
   return FALSE;
 }
 }  // namespace
-void KmlPlayer::Edit(SDL_Window* owner) {
+void KmlPlayer::Edit(SDL_Window* owner, const KmlBinding* binding) {
   Editor editor;
   editor.bank = machine.bank;
-  editor.program = last_program_;
+  editor.program = binding ? binding->program : last_program_;
+  if (binding) editor.keySlot = KeySlot(binding->scan);
   editor.input = midi_.Input();
   editor.output = midi_.Output();
   HWND hwnd = static_cast<HWND>(

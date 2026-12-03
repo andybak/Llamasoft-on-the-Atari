@@ -44,7 +44,7 @@ bool KmlPlayer::LoadFile(const std::filesystem::path& path) {
   auto dir = path.parent_path();
   auto config = ReadAtariAsset(dir, (Lower(title) == "demo1" ? "default" : Lower(title)) + ".ewe");
   if (!config.empty() && !media.ReadMacro(dir, config, machine.error)) return false;
-  return Load(bytes, title, dir, std::move(media));
+  return Load(bytes, title, dir, std::move(media), config);
 }
 bool KmlPlayer::LoadMacro(const std::filesystem::path& dir, std::span<const uint8_t> bytes) {
   KmlMedia set;
@@ -60,7 +60,7 @@ bool KmlPlayer::LoadMacro(const std::filesystem::path& dir, std::span<const uint
   }
   auto title = std::filesystem::path(set.bank).stem().string();
   for (char& c : title) c = char(std::toupper(static_cast<unsigned char>(c)));
-  if (!Load(data, title.empty() ? (name.empty() ? "Untitled" : name) : title, dir, std::move(set)))
+  if (!Load(data, title.empty() ? (name.empty() ? "Untitled" : name) : title, dir, std::move(set), bytes, true))
     return false;
   if (!machine.bank.programs[126].empty()) machine.Start(126);
   return true;
@@ -78,7 +78,7 @@ bool KmlPlayer::LoadExample(int index) {
   return Load(bytes, examples[index], directory, {});
 }
 bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const std::filesystem::path& dir,
-                     KmlMedia media) {
+                     KmlMedia media, std::span<const uint8_t> macro, bool boot) {
   KmlBank bank;
   if (!bank.Decode(bytes, machine.error)) return false;
   std::optional<PatternDefinitions> defs;
@@ -113,8 +113,10 @@ bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const st
   machine.system[50] = 500;
   name = std::move(title);
   asset_dir_ = dir;
+  macro_records_.assign(macro.begin(), macro.end());
+  boot_ = boot;
   last_program_ = 0;
-  RefreshBindings();
+  if (!preview_) RefreshBindings();
   for (int i = 0; i < 200; ++i)
     for (int c = 0; c < 16; ++c)
       palettes_[i][c] =
@@ -207,12 +209,25 @@ std::vector<KmlBinding> KmlPlayer::Keyboard() {
   return keys;
 }
 void KmlPlayer::RefreshBindings() {
+  ++bank_revision_;
   bindings.clear();
+  uint32_t signature = 2166136261u;
+  auto hashWord = [&](unsigned value) { signature = (signature ^ value) * 16777619u; };
+  for (const auto& program : machine.bank.programs) {
+    for (const auto& instruction : program) {
+      hashWord(unsigned(instruction.op));
+      for (auto arg : instruction.args) hashWord(arg);
+    }
+    hashWord(0xffff);
+  }
   for (auto bind : Keyboard()) {
     int key = KeySlot(bind.scan);
     bind.program = machine.bank.keys[key];
     bind.channel = machine.bank.channels[key];
-    if (bind.program >= 0) bindings.push_back(std::move(bind));
+    if (bind.program >= 0) {
+      Describe(bind, machine.bank, signature);
+      bindings.push_back(std::move(bind));
+    }
   }
 }
 bool KmlPlayer::Trigger(SDL_Scancode scan) {
@@ -242,6 +257,7 @@ void KmlPlayer::Stop() {
   }
 }
 void KmlPlayer::Unload() {
+  ++bank_revision_;
   Stop();
   machine.bank = {};
   last_program_ = 0;
@@ -793,7 +809,7 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
       canvas.Picture(-1, false, false);
       break;
     case MACRO_LOAD:
-      macro_pending_ = true;
+      macro_pending_ = !preview_;
       break;
     case UNPACK: {
       KmlPicture pic;
@@ -831,6 +847,13 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
       v[0] = force_[channel];
       return 1;
     default:
+      if (preview_) {
+        if (op == MPITCH || op == MBEND || op == MVELOCITY) {
+          v[1] = 0;
+          return 2;
+        }
+        return 0;
+      }
       return midi_.Command(op, v);
   }
   return 0;

@@ -241,9 +241,9 @@ Expandor motion interpolated between steps. The native player runs KML on eight 
 
 #### Playing and editing KML
 
-1. Open **Files**, choose **KML scripts and examples**, then select **KMLDEMO**. Click **1** in the panel or press **1** on the keyboard to draw the first demo. The other labelled buttons run the programs assigned to those keys. **Stop** stops playback. **Unload** releases the keyboard assignments.
+1. Open **Files → KML scripts and examples**. The browser opens on **KMLDEMO** if no bank is loaded. Click **Play** beside **Spinning line fan**, click its thumbnail, or press its original key, **1**. Use **Next** and **Back** to browse. **Stop** stops playback. **Unload** releases the keyboard assignments.
 2. Select **DEMO1**, **DEMO2** or **FOR1024K** for the other original sets. The example buttons read the collection's Trip-A-Tron data. To use your own files, click **Open...** and choose a `.KML` bank or an `.EWE` macro with its companion files.
-3. Click **Edit bank** to see the last triggered program. Select any of the 128 programs, edit its commands, and click **Apply and run**. Use **Key**, **Runs program** and **Channel** to change a binding. **Save bank as...** writes an Atari-format `.KML` file. Opening the editor with no bank loaded starts a blank bank.
+3. Click a card’s **View KML** to open its source with that key selected. **Edit bank** opens the last triggered program. Select any of the 128 programs, edit its commands, and click **Apply and run**. Use **Key**, **Runs program** and **Channel** to change a binding. **Save bank as...** writes an Atari-format `.KML` file. Opening the editor with no bank loaded starts a blank bank.
 4. For MIDI-driven scripts, select the Windows MIDI input and output in the editor. `SYNTH` and `POLY` read notes and pitch bend. `SEND` and `LINK` exchange cursor positions between native players using a SysEx packet.
 
 #### Painting and pattern controls

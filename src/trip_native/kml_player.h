@@ -6,13 +6,23 @@
 #include "pattern.h"
 #include <deque>
 #include <filesystem>
+#include <future>
+#include <stop_token>
 
 namespace trip_native {
 class Controls;
+enum class PreviewKind { Scene, Brush, Palette, Strobe, Control };
 struct KmlBinding {
   SDL_Scancode scan;
   int program, channel;
   std::string label;
+  std::string title;
+  PreviewKind kind = PreviewKind::Scene;
+  int symmetry = 0;
+};
+struct KmlThumbnail {
+  static constexpr int width = 104, height = 65;
+  std::vector<SDL_Color> pixels;
 };
 class KmlPlayer final : public KmlHost {
  public:
@@ -21,7 +31,9 @@ class KmlPlayer final : public KmlHost {
   std::filesystem::path directory;
   std::vector<KmlBinding> bindings;
   std::string name;
-  void Edit(SDL_Window* owner);
+  void Edit(SDL_Window* owner, const KmlBinding* binding = nullptr);
+  std::future<KmlThumbnail> Preview(const KmlBinding& binding, std::stop_token stop = {}) const;
+  unsigned BankRevision() const { return bank_revision_; }
   static std::vector<KmlBinding> Keyboard();
   static int KeySlot(SDL_Scancode scan);
   bool LoadFile(const std::filesystem::path& path);
@@ -41,10 +53,14 @@ class KmlPlayer final : public KmlHost {
 
  private:
   bool Load(std::span<const uint8_t> bytes, std::string title, const std::filesystem::path& dir,
-            KmlMedia media);
+            KmlMedia media, std::span<const uint8_t> macro = {}, bool boot = false);
   bool LoadMacro(const std::filesystem::path& dir, std::span<const uint8_t> bytes);
   int last_program_ = 0;
+  unsigned bank_revision_ = 0;
+  bool preview_ = false, boot_ = false;
+  std::vector<uint8_t> macro_records_;
   void RefreshBindings();
+  static void Describe(KmlBinding& binding, const KmlBank& bank, uint32_t signature);
   void Plot(int x, int y, int colour);
   template <class Draw>
   void Transform(int x, int y, Draw draw) const;
