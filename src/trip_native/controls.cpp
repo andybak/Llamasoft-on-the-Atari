@@ -21,6 +21,27 @@ constexpr int line_minimum[] = {1, 0, 1};
 constexpr int line_maximum[] = {LinePattern::kMaxLength, LinePattern::kMaxTrailback, 12};
 constexpr float step_track_width = 150;
 enum DockItem { Pattern, Palette, Mirror, Loop, Files, Screen, Count };
+constexpr const char* point_actions[] = {"Add point", "Duplicate", "Remove"};
+SDL_FRect PointAction(float x, int i) { return {x + i * 70, 45, 67, 27}; }
+bool PointActionEnabled(int i, int count) {
+  if (i == 2) return count > 0;
+  return count < Patterns::kMaxExpandorPoints && (i == 0 || count > 0);
+}
+struct PatternTabs {
+  int first, count;
+  SDL_FRect row;
+  float page_button;
+  float TabWidth() const { return (row.w - 2 * page_button) / std::max(1, count); }
+};
+PatternTabs MakeTabs(SDL_FRect grid, int selected, int total, bool decay) {
+  const int per_page = decay ? 6 : 4;
+  const int first = selected / per_page * per_page;
+  const float width = decay ? grid.w : side - 40;
+  return {first,
+          std::min(total - first, per_page),
+          {grid.x + (grid.w - width) / 2, grid.y + grid.h + 8, width, 26},
+          !decay && total > per_page ? 20.f : 0.f};
+}
 struct SymmetryPreset {
   const char* name;
   int mask;
@@ -172,7 +193,7 @@ SDL_FPoint Controls::Tip(const MovingPoint& p) const {
 }
 void Controls::BeginEdit(const Patterns& patterns) {
   EndEdit(patterns);
-  before_edit_.emplace(EditState{patterns, *this, level_});
+  before_edit_.emplace(EditState{patterns, *this, level_, point_});
 }
 
 void Controls::EndEdit(const Patterns& patterns) {
@@ -189,6 +210,7 @@ void Controls::EndEdit(const Patterns& patterns) {
 void Controls::ResetHistory() {
   active_range_ = 0;
   level_ = 0;
+  point_ = 0;
   Release();
   before_edit_.reset();
   undo_.clear();
@@ -201,10 +223,11 @@ void Controls::UndoRedo(Patterns& patterns, bool redo) {
   auto& from = redo ? redo_ : undo_;
   if (from.empty()) return;
   auto& to = redo ? undo_ : redo_;
-  to.push_back({patterns, *this, level_});
+  to.push_back({patterns, *this, level_, point_});
   static_cast<PatternDefinitions&>(patterns) = std::move(from.back().patterns);
   static_cast<InstrumentSettings&>(*this) = std::move(from.back().settings);
   level_ = from.back().level;
+  point_ = from.back().point;
   if (panel_ == Panel::Levels && effect != Effect::Decay) panel_ = Panel::Pattern;
   from.pop_back();
 }
@@ -572,8 +595,16 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
     DrawLinePanel(patterns.line);
     return;
   }
-  Text(x, 49, decay ? "Click to toggle. Right-click to edit." : "Drag a start square or arrowhead", 13,
-       muted);
+  const int point_count = static_cast<int>(patterns.expandor.size());
+  if (decay) {
+    Text(x, 49, "Click to toggle. Right-click to edit.", 13, muted);
+  } else {
+    for (int i = 0; i < 3; ++i) {
+      const auto button = PointAction(x, i);
+      Fill(button, dock_bg);
+      Text(button.x + 6, button.y + 5, point_actions[i], 13, PointActionEnabled(i, point_count) ? ink : dim);
+    }
+  }
   Fill(g, field);
   const float cx = g.x + g.w / 2, cy = g.y + g.h / 2;
   const int divisions = decay ? 19 : 8;
@@ -585,9 +616,11 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
   if (!decay) {
     Line(cx, g.y, cx, g.y + g.h, edge);
     Line(g.x, cy, g.x + g.w, cy, edge);
-    for (int i = 0; i < 4; ++i) {
+    for (int offset = 1; offset <= point_count; ++offset) {
+      // Draw the selected handles last so a duplicate can be dragged away from its source.
+      const int i = (point_ + offset) % point_count;
       auto a = Origin(patterns.expandor[i]), b = Tip(patterns.expandor[i]);
-      const auto c = points[i];
+      const auto c = points[i % 4];
       Line(a.x, a.y, b.x, b.y, c);
       Fill({a.x - 4, a.y - 4, 8, 8}, c);
       Fill({a.x - 2, a.y - 2, 4, 4}, field);
@@ -624,17 +657,25 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
       SDL_RenderRect(renderer_, &cell);
     }
   }
-  const int first = decay ? level_ / 6 * 6 : 0;
-  const int count = decay ? std::min(6, patterns.decay_levels - first) : 4;
-  const float tabw = g.w / count, ty = g.y + g.h + 8;
-  for (int i = 0; i < count; ++i) {
-    const bool selected = first + i == (decay ? level_ : point_);
-    const float tx = g.x + tabw * i;
+  const auto tabs = MakeTabs(g, decay ? level_ : point_, decay ? patterns.decay_levels : point_count, decay);
+  const float tabw = tabs.TabWidth(), ty = tabs.row.y;
+  if (tabs.page_button) {
+    Text(tabs.row.x + 4, ty + 3, "<", 16, tabs.first > 0 ? ink : dim);
+    Text(tabs.row.x + tabs.row.w - 14, ty + 3, ">", 16, tabs.first + tabs.count < point_count ? ink : dim);
+  }
+  if (!decay && !point_count) Text(x, ty + 4, "Add a point to start this pattern", 13, muted);
+  for (int i = 0; i < tabs.count; ++i) {
+    const int index = tabs.first + i;
+    const bool selected = index == (decay ? level_ : point_);
+    const float tx = tabs.row.x + tabs.page_button + tabw * i;
     Fill({tx, ty, tabw - 2, 26}, selected ? edge : dock_bg);
     if (decay) {
-      DrawLevelThumbnail(patterns, first + i, {tx + 2, ty + 2, tabw - 6, 21});
+      DrawLevelThumbnail(patterns, index, {tx + 2, ty + 2, tabw - 6, 21});
     } else {
-      Dot(renderer_, tx + tabw / 2, ty + 13, 4, points[i]);
+      char number[8];
+      std::snprintf(number, sizeof(number), "%d", index + 1);
+      Text(tx + 6, ty + 4, number, 13, selected ? ink : muted);
+      Dot(renderer_, tx + tabw - 10, ty + 13, 4, points[index % 4]);
     }
     if (selected) Fill({tx, ty + 24, tabw - 2, 2}, accent);
   }
@@ -652,7 +693,7 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
     Text(x, sy + 14, "Select a mark to edit its colour and size", 12, muted);
     return;
   }
-  {
+  if (decay || point_count) {
     const int slot = decay ? patterns.decay[mark].colour : patterns.expandor[point_].colour;
     std::snprintf(value, sizeof(value), "Slot %02d", slot);
     Text(x, sy + 14, "Point start colour", 14, muted);
@@ -679,6 +720,8 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
     Fill({x, sy + 89, side - 40, 3}, edge);
     Dot(renderer_, x + (side - 40) * (patterns.expandor_lifetime - 1) / (Patterns::kMaxExpandorLifetime - 1),
         sy + 90, 6, accent);
+    if (point_count && sy + 128 < height_ - dock)
+      Text(x, sy + 106, "Drag a start square or arrowhead", 13, muted);
   }
 }
 
@@ -863,19 +906,43 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   }
   auto g = Grid();
   const bool decay = effect == Effect::Decay;
-  if (Inside(x, y, {g.x, g.y + g.h + 8, g.w, 26})) {
-    const int first = decay ? level_ / 6 * 6 : 0;
-    int count = decay ? std::min(6, patterns.decay_levels - first) : 4;
-    (decay ? level_ : point_) = first + std::min(count - 1, int((x - g.x) * count / g.w));
+  const int point_count = static_cast<int>(patterns.expandor.size());
+  if (!decay) {
+    for (int i = 0; i < 3; ++i) {
+      if (!Inside(x, y, PointAction(left + 20, i))) continue;
+      if (!PointActionEnabled(i, point_count)) return true;
+      auto& list = patterns.expandor;
+      if (i == 2) {
+        list.erase(list.begin() + point_);
+        point_ = std::max(0, std::min(point_, point_count - 2));
+      } else {
+        const MovingPoint next = i == 0 ? MovingPoint{0, 0, 1, -1, 15} : list[point_];
+        point_ = point_count ? point_ + 1 : 0;
+        list.insert(list.begin() + point_, next);
+      }
+      return true;
+    }
+  }
+  const auto tabs = MakeTabs(g, decay ? level_ : point_, decay ? patterns.decay_levels : point_count, decay);
+  if (Inside(x, y, tabs.row) && tabs.count) {
+    if (x < tabs.row.x + tabs.page_button) {
+      if (tabs.first > 0) point_ = tabs.first - 1;
+    } else if (x >= tabs.row.x + tabs.row.w - tabs.page_button) {
+      if (tabs.first + tabs.count < point_count) point_ = tabs.first + tabs.count;
+    } else {
+      const int tab = std::min(tabs.count - 1, int((x - tabs.row.x - tabs.page_button) / tabs.TabWidth()));
+      (decay ? level_ : point_) = tabs.first + tab;
+    }
   } else if (Inside(x, y, {left + 12, SliderY() - 10, side - 24, 24})) {
     drag_ = Drag::Delay;
     Move(x, y, patterns);
   } else if (Inside(x, y, {left + 20, SliderY() + 33, side - 40, 24})) {
     const int slot = std::clamp(int((x - left - 20) * 16 / (side - 40)), 0, 15);
-    if (!decay)
+    if (!decay && point_count)
       patterns.expandor[point_].colour = slot;
-    else if (int mark = SelectedDecayMark(patterns); mark >= 0)
-      patterns.decay[mark].colour = slot;
+    else if (decay) {
+      if (int mark = SelectedDecayMark(patterns); mark >= 0) patterns.decay[mark].colour = slot;
+    }
   } else if (decay && Inside(x, y, {left + 15, SliderY() + 80, side - 30, 22})) {
     drag_ = x < left + 125 ? Drag::MarkWidth : Drag::MarkHeight;
     Move(x, y, patterns);
@@ -891,12 +958,12 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
       else
         patterns.decay.push_back(
             {level_, float(decay_cell_.x), float(decay_cell_.y), 1, 1, (15 - level_) & 15});
-    } else {
+    } else if (point_count) {
       float nearest = 12;
       drag_ = Drag::Vector;
       grab_ = {};
-      for (int offset = 0, first = point_; offset < 4; ++offset) {
-        const int i = (first + offset) % 4;
+      for (int offset = 0, first = point_; offset < point_count; ++offset) {
+        const int i = (first + offset) % point_count;
         const auto& point = patterns.expandor[i];
         for (auto handle : {Drag::Origin, Drag::Vector}) {
           const auto at = handle == Drag::Vector ? Tip(point) : Origin(point);

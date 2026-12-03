@@ -47,7 +47,7 @@ class Controls : public InstrumentSettings {
   struct EditState {
     PatternDefinitions patterns;
     InstrumentSettings settings;
-    int level;
+    int level, point;
   };
   std::optional<EditState> before_edit_;
   std::deque<EditState> undo_, redo_;

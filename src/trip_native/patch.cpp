@@ -43,7 +43,7 @@ bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& pattern
   if (!GetTempFileNameW(path.parent_path().c_str(), L"tat", 0, temporary)) return false;
   std::ofstream out{fs::path(temporary)};
   out.imbue(std::locale::classic());
-  out << std::setprecision(std::numeric_limits<double>::max_digits10) << "Trip-A-Tron 7\n"
+  out << std::setprecision(std::numeric_limits<double>::max_digits10) << "Trip-A-Tron 8\n"
       << static_cast<int>(ui.effect) << ' ' << ui.mirror << ' ' << ui.delay_ticks << '\n'
       << ui.cycle << '\n';
   for (std::size_t i = 0; i < ui.palette.ranges.size(); ++i) {
@@ -52,7 +52,7 @@ bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& pattern
         << range.running << ' ' << range.Wrap(phases[i]) << '\n';
   }
   for (auto c : ui.palette.colours) out << +c.r << ' ' << +c.g << ' ' << +c.b << '\n';
-  out << patterns.expandor_lifetime << '\n';
+  out << patterns.expandor_lifetime << ' ' << patterns.expandor.size() << '\n';
   for (auto p : patterns.expandor)
     out << p.dx << ' ' << p.dy << ' ' << p.vx << ' ' << p.vy << ' ' << p.colour << '\n';
   out << patterns.decay_levels << ' ' << patterns.decay.size() << '\n';
@@ -81,7 +81,7 @@ bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, PalettePh
   PalettePhases new_phases{};
   PaletteSettings palette;
   if (!(file >> magic >> version >> effect >> mirror >> delay) || magic != "Trip-A-Tron" || version < 1 ||
-      version > 7 || effect < 0 || effect > (version < 4 ? 1 : 2) || delay < 1 || delay > 12)
+      version > 8 || effect < 0 || effect > (version < 4 ? 1 : 2) || delay < 1 || delay > 12)
     return false;
   if (version >= 5 && !(file >> cycle)) return false;
   const std::size_t range_count = version >= 5 ? palette.ranges.size() : 1;
@@ -106,6 +106,11 @@ bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, PalettePh
   if (version >= 2 && (!(file >> loaded.expandor_lifetime) || loaded.expandor_lifetime < 1 ||
                        loaded.expandor_lifetime > Patterns::kMaxExpandorLifetime))
     return false;
+  if (version >= 8) {
+    int point_count;
+    if (!(file >> point_count) || point_count < 0 || point_count > Patterns::kMaxExpandorPoints) return false;
+    loaded.expandor.resize(point_count);
+  }
   for (auto& p : loaded.expandor) {
     if (!(file >> p.dx >> p.dy >> p.vx >> p.vy >> p.colour) ||
         !(std::abs(p.dx) <= 6 && std::abs(p.dy) <= 6 && std::abs(p.vx) <= 13 && std::abs(p.vy) <= 13) ||

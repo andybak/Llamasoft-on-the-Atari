@@ -51,12 +51,13 @@ struct PatternDefinitions {
   static constexpr int kMaxExpandorLifetime = 32;
   int expandor_lifetime = 10;  // Velocity steps after the initial plot.
   LinePattern line;
-  std::array<MovingPoint, 4> expandor = {{
+  static constexpr int kMaxExpandorPoints = 16;
+  std::vector<MovingPoint> expandor = {
       {0, -2, 0.75f, -2.5f, 15},
       {2, 0, 2.5f, 0.75f, 14},
       {0, 2, -0.75f, 2.5f, 13},
       {-2, 0, -2.5f, -0.75f, 12},
-  }};
+  };
 };
 
 class Patterns : public PatternDefinitions {
