@@ -38,9 +38,11 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
   trip_native::Controls controls(renderer);
   trip_native::Gesture gesture;
   Patterns patterns;
-  if (const char* base = SDL_GetBasePath())
-    trip_native::LoadStartupPatterns(std::filesystem::path(std::u8string(base, base + SDL_strlen(base))),
-                                     patterns);
+  if (const char* base = SDL_GetBasePath()) {
+    controls.scripts.directory=std::filesystem::path(std::u8string(base,base+SDL_strlen(base)));
+    trip_native::LoadStartupPatterns(controls.scripts.directory,patterns);
+  }
+  double script_clock=0;
   std::vector<Mark> marks;
   constexpr double tick = trip_native::Gesture::tick;
   double next_emit = 0, previous = SDL_GetTicksNS() / 1e9;
@@ -50,7 +52,7 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
   const bool vsync = SDL_SetRenderVSync(renderer, 1);
   auto emit = [&](std::size_t index, double when) {
     // Keep the whole cursor path for replay and Line trailback, including the rest ticks.
-    if (!controls.timing.Emits(index)) return;
+    if (!controls.scripts.CursorEnabled() || !controls.timing.Emits(index)) return;
     const auto& point = gesture.At(index);
     float end_x = .5f, end_y = .5f;
     if (controls.effect == Effect::Line && patterns.line.trailback) {
@@ -132,6 +134,7 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
             controls.BrowsePatch(window, event.key.key == SDLK_S);
             break;
           }
+          if (controls.scripts.Trigger(event.key.scancode)) break;
           controls.BeginEdit(patterns);
           switch (event.key.key) {
             case SDLK_ESCAPE:
@@ -191,8 +194,8 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
     }
     gesture.Play(now, emit);
     controls.palette.Advance(phases, controls.cycle ? now - previous : 0);
-    const auto shown = controls.palette.Displayed(phases);
-    previous = now;
+    const double elapsed=now-previous;
+    previous=now;
 
     int width, height;
     if (!SDL_GetRenderOutputSize(renderer, &width, &height)) return 1;
@@ -201,6 +204,24 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
     const auto canvas = controls.Canvas();
     const float sx = float(width) / std::max(1, window_w), sy = float(height) / std::max(1, window_h);
     const int canvas_w = int(std::round(canvas.w * sx)), canvas_h = int(std::round(canvas.h * sy));
+    auto& scripts=controls.scripts;
+    if(!scripts.name.empty()){
+      scripts.canvas.Resize(canvas_w,canvas_h);
+      float mx,my;
+      auto mouse=SDL_GetMouseState(&mx,&my);
+      int buttons=((mouse&SDL_BUTTON_LMASK)?2:0)|((mouse&SDL_BUTTON_RMASK)?1:0);
+      script_clock+=std::min(elapsed,0.2);
+      while(script_clock>=.02){
+        script_clock-=.02;
+        scripts.Tick(controls,patterns,now-script_clock,std::clamp(int(mx*320/canvas.w),0,319),
+                     std::clamp(int(my*200/canvas.h),0,199),buttons);
+      }
+    } else script_clock=0;
+    const auto shown=controls.palette.Displayed(phases);
+    if(!scripts.name.empty()){
+      scripts.canvas.Present(renderer,shown);
+      scripts.DrawEffects(renderer,canvas_w,canvas_h,shown);
+    }
     patterns.Sample(now, marks, canvas_w, canvas_h);
     DrawPatterns(renderer, canvas_w, canvas_h, marks, shown, controls.mirror, controls.symmetry_mask);
     SDL_SetRenderScale(renderer, sx, sy);

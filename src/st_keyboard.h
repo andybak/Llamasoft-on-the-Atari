@@ -50,6 +50,9 @@ inline uint8_t StScancode(SDL_Scancode k) {
     case SDL_SCANCODE_DELETE: return 0x53;
     case SDL_SCANCODE_PAGEUP: return 0x62;    // Help
     case SDL_SCANCODE_PAGEDOWN: return 0x61;  // Undo
+    case SDL_SCANCODE_NONUSBACKSLASH: return 0x60;
+    case SDL_SCANCODE_KP_LEFTPAREN: return 0x63;
+    case SDL_SCANCODE_KP_RIGHTPAREN: return 0x64;
     case SDL_SCANCODE_KP_DIVIDE: return 0x65;
     case SDL_SCANCODE_KP_MULTIPLY: return 0x66;
     case SDL_SCANCODE_KP_7: return 0x67; case SDL_SCANCODE_KP_8: return 0x68; case SDL_SCANCODE_KP_9: return 0x69;

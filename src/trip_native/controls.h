@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gesture.h"
+#include "kml_player.h"
 #include "patch.h"
 #include "pattern.h"
 #include "symmetry.h"
@@ -25,6 +26,7 @@ class Controls : public InstrumentSettings {
  public:
   explicit Controls(SDL_Renderer* renderer);
   ~Controls();
+  KmlPlayer scripts;
   void BrowsePatch(SDL_Window* window, bool save);
   void FinishPatch(Patterns& patterns, PalettePhases& phases);
   void Resize(float width, float height);
@@ -53,7 +55,7 @@ class Controls : public InstrumentSettings {
   };
   std::optional<EditState> before_edit_;
   std::deque<EditState> undo_, redo_;
-  enum class Panel { None, Pattern, Palette, Files, Levels, Timing, Symmetry, Rotation, Bank };
+  enum class Panel { None, Pattern, Palette, Files, Levels, Timing, Symmetry, Rotation, Bank, Scripts };
   enum class Drag {
     None,
     LineSlider,
@@ -113,7 +115,8 @@ class Controls : public InstrumentSettings {
   int colour_ = 1, channel_ = 0, range_anchor_ = 1;
   int line_slot_ = 0, line_slider_ = 0;
   int point_ = 0, level_ = 0;
-  int bank_page_ = 0;
+  int bank_page_ = 0, script_page_ = 0;
+  void ScriptPanel(float left, const SDL_FPoint* press, SDL_Window* window);
   SDL_Point rotation_pivot_{};
   SDL_Point decay_pivot_{};
   bool rotate_all_levels_ = true;

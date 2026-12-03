@@ -41,7 +41,9 @@ class KmlMachine {
   bool Active(int channel) const { return tracks_[channel].pc.program >= 0; }
 
  private:
-  struct Position { int program = -1, line = 0; };
+  struct Position {
+    int program = -1, line = 0;
+  };
   struct Track {
     Position pc;
     int delay = 0;
