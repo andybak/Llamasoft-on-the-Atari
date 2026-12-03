@@ -9,7 +9,7 @@ namespace trip_native {
 namespace {
 struct Editor {
   KmlBank bank;
-  int program = 0;
+  int program = 0, input = -1, output = -1;
   HWND window{};
   std::vector<int> keySlots;
   HFONT font{};
@@ -59,6 +59,11 @@ struct Editor {
       keySlots.push_back(slot);
       std::wstring label(binding.label.begin(), binding.label.end());
       Add(ID_KEY, label);
+    }
+    for (int id : {ID_MIDI_IN, ID_MIDI_OUT}) {
+      Add(id, L"Automatic");
+      for (auto& name : KmlMidi::Devices(id == ID_MIDI_IN)) Add(id, name);
+      Select(id, 1 + (id == ID_MIDI_IN ? input : output));
     }
     Select(ID_PROGRAM, program);
     Select(ID_KEY, 0);
@@ -137,6 +142,8 @@ INT_PTR CALLBACK Dialog(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
     }
     return TRUE;
   }
+  editor->input = editor->Selected(ID_MIDI_IN) - 1;
+  editor->output = editor->Selected(ID_MIDI_OUT) - 1;
   if (id == IDCANCEL || ((id == IDOK || id == ID_PLAY) && editor->ApplySource())) {
     EndDialog(window, id);
     return TRUE;
@@ -152,6 +159,8 @@ void KmlPlayer::Edit(SDL_Window* owner) {
   Editor editor;
   editor.bank = machine.bank;
   editor.program = last_program_;
+  editor.input = midi_.Input();
+  editor.output = midi_.Output();
   HWND hwnd = static_cast<HWND>(
       SDL_GetPointerProperty(SDL_GetWindowProperties(owner), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
   auto result = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(ID_KML_EDITOR), hwnd, Dialog,
@@ -171,6 +180,7 @@ void KmlPlayer::Edit(SDL_Window* owner) {
     RefreshBindings();
   }
   machine.error.clear();
+  midi_.Select(editor.input, editor.output);
   last_program_ = editor.program;
   if (result == ID_PLAY) machine.Start(editor.program);
 }

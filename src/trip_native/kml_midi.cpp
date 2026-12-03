@@ -16,6 +16,8 @@ struct Event {
 constexpr unsigned mousePacket = 1, wakePacket = 2;
 }  // namespace
 struct KmlMidi::Ports {
+  int selectedIn, selectedOut;
+  Ports(int input, int output) : selectedIn(input), selectedOut(output) {}
   HMIDIIN in{};
   HMIDIOUT out{};
   bool triedIn = false, triedOut = false, synth = false, send = false;
@@ -58,6 +60,7 @@ struct KmlMidi::Ports {
     if (triedIn) return;
     triedIn = true;
     for (UINT i = 0; i < midiInGetNumDevs(); ++i) {
+      if (selectedIn >= 0 && int(i) != selectedIn) continue;
       if (midiInOpen(&in, i, reinterpret_cast<DWORD_PTR>(Callback), reinterpret_cast<DWORD_PTR>(this),
                      CALLBACK_FUNCTION) == MMSYSERR_NOERROR)
         break;
@@ -75,9 +78,11 @@ struct KmlMidi::Ports {
     if (triedOut) return;
     triedOut = true;
     for (UINT i = 0; i < midiOutGetNumDevs(); ++i) {
+      if (selectedOut >= 0 && int(i) != selectedOut) continue;
       MIDIOUTCAPSW caps{};
       if (midiOutGetDevCapsW(i, &caps, sizeof(caps)) == MMSYSERR_NOERROR &&
-          caps.wTechnology == MOD_MIDIPORT && midiOutOpen(&out, i, 0, 0, CALLBACK_NULL) == MMSYSERR_NOERROR)
+          (selectedOut >= 0 || caps.wTechnology == MOD_MIDIPORT) &&
+          midiOutOpen(&out, i, 0, 0, CALLBACK_NULL) == MMSYSERR_NOERROR)
         break;
     }
   }
@@ -114,8 +119,31 @@ struct KmlMidi::Ports {
 KmlMidi::KmlMidi() = default;
 KmlMidi::~KmlMidi() = default;
 void KmlMidi::Close() { ports_.reset(); }
+std::vector<std::wstring> KmlMidi::Devices(bool input) {
+  std::vector<std::wstring> names;
+  UINT count = input ? midiInGetNumDevs() : midiOutGetNumDevs();
+  for (UINT i = 0; i < count; ++i) {
+    if (input) {
+      MIDIINCAPSW info{};
+      midiInGetDevCapsW(i, &info, sizeof(info));
+      names.emplace_back(info.szPname);
+    } else {
+      MIDIOUTCAPSW info{};
+      midiOutGetDevCapsW(i, &info, sizeof(info));
+      names.emplace_back(info.szPname);
+    }
+  }
+  return names;
+}
+void KmlMidi::Select(int input, int output) {
+  if (input != input_ || output != output_) {
+    Close();
+    input_ = input;
+    output_ = output;
+  }
+}
 int KmlMidi::Command(KmlOp op, KmlArgs& v) {
-  if (!ports_) ports_ = std::make_unique<Ports>();
+  if (!ports_) ports_ = std::make_unique<Ports>(input_, output_);
   auto& p = *ports_;
   int a = v[0], i = (a - 1) & 15;
   switch (op) {
