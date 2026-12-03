@@ -11,6 +11,7 @@
 
 namespace trip_native {
 class Controls;
+enum class ScopeField { Enabled, Laser, XWave, YWave, XSweep, YSweep, XPhase, YPhase, Trail, Colour, Count };
 enum class PreviewKind { Scene, Brush, Palette, Strobe, Control };
 struct KmlBinding {
   SDL_Scancode scan;
@@ -38,6 +39,12 @@ class KmlPlayer final : public KmlHost {
   static int KeySlot(SDL_Scancode scan);
   bool LoadFile(const std::filesystem::path& path);
   bool LoadExample(int index);
+  bool OpenScope();
+  int ScopeValue(int trace, ScopeField field) const;
+  bool ScopeEdited(int trace, ScopeField field) const;
+  void SetScopeValue(int trace, ScopeField field, int value);
+  void FollowScope(int trace);
+  const std::array<int8_t, 256>& ScopeWave(int wave) const { return waves_[(wave - 1) & 7]; }
   static constexpr const char* examples[]{"KMLDEMO", "DEMO1", "DEMO2", "FOR1024K"};
   bool Trigger(SDL_Scancode scan);
   void Trigger(const KmlBinding& binding);
@@ -87,12 +94,14 @@ class KmlPlayer final : public KmlHost {
   std::array<std::array<Cycle, 4>, 200> cycles_{};
   struct Osc {
     int wave = -1, phase = 0, speed = 0, amplitude = 0;
+    int sampled = 0;
   };
+  int SampleOsc(const Osc& oscillator) const;
   struct Trace {
     int on = 0, laser = 0, xwave = 1, ywave = 1, x = 0, y = 0;
     std::array<Osc, 10> osc{};
+    std::array<std::optional<int>, int(ScopeField::Count)> edits{};
     std::deque<SDL_Point> points;
-    int colour = 15;
   };
   struct Star {
     int x, y, z, angle, width, height, colour, low, high, rate, trailLength, age = 0;

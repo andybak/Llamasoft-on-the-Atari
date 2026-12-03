@@ -246,6 +246,12 @@ Expandor motion interpolated between steps. The native player runs KML on eight 
 3. Click a card’s **View KML** to open its source with that key selected. **Edit bank** opens the last triggered program. Select any of the 128 programs, edit its commands, and click **Apply and run**. Use **Key**, **Runs program** and **Channel** to change a binding. **Save bank as...** writes an Atari-format `.KML` file. Opening the editor with no bank loaded starts a blank bank.
 4. For MIDI-driven scripts, select the Windows MIDI input and output in the editor. `SYNTH` and `POLY` read notes and pitch bend. `SEND` and `LINK` exchange cursor positions between native players using a SysEx packet.
 
+#### Live Sillyscope
+
+1. In **KML scripts and examples**, choose **DEMO2**, play **Cross-swept laser** (key **1**), then click **Sillyscope**. To start a fresh trace with no bank loaded, open **Files → Live Sillyscope**.
+2. Select **Trace 1** or **Trace 2**. The highlighted X and Y waveforms and slider values show the current settings. Try increasing **Trail length**, then change **X sweep** to see how the path changes. The **−** and **+** buttons step by one.
+3. Pick a colour or switch between **Dots** and **Lines**. Each adjustment takes control of that setting while KML continues driving the others. **Follow KML** releases all live edits on the selected trace. Live edits last until you release them, stop playback, or load another bank.
+
 #### Painting and pattern controls
 
 1. Hold the left mouse button and move to paint. Release it and click **Loop last** (or press **L**).

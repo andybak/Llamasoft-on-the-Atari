@@ -55,7 +55,7 @@ class Controls : public InstrumentSettings {
   };
   std::optional<EditState> before_edit_;
   std::deque<EditState> undo_, redo_;
-  enum class Panel { None, Pattern, Palette, Files, Levels, Timing, Symmetry, Rotation, Bank, Scripts };
+  enum class Panel { None, Pattern, Palette, Files, Levels, Timing, Symmetry, Rotation, Bank, Scripts, Scope };
   enum class Drag {
     None,
     LineSlider,
@@ -69,7 +69,8 @@ class Controls : public InstrumentSettings {
     Delay,
     Channel,
     Range,
-    Speed
+    Speed,
+    ScopeSlider
   };
   void Text(float x, float y, const char* value, float size, SDL_Color colour);
   void Fill(SDL_FRect rect, SDL_Color colour);
@@ -125,6 +126,10 @@ class Controls : public InstrumentSettings {
   std::stop_source preview_stop_;
   void DrawThumbnail(const KmlBinding& binding, SDL_FRect bounds);
   void ScriptPanel(float left, const SDL_FPoint* press, SDL_Window* window);
+  void OpenScope();
+  void ScopePanel(const SDL_FPoint* press);
+  void MoveScopeSlider(float x);
+  int scope_trace_ = 0, scope_slider_ = 0;
   SDL_Point rotation_pivot_{};
   SDL_Point decay_pivot_{};
   bool rotate_all_levels_ = true;

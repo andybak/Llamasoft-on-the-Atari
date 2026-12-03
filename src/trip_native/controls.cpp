@@ -167,7 +167,7 @@ SDL_FRect Controls::Canvas() const {
   return {0, 0, std::max(1.f, width_ - (visible_ && panel_ != Panel::None ? PanelWidth() : 0)),
           std::max(1.f, height_ - (visible_ ? dock : 0))};
 }
-float Controls::PanelWidth() const { return panel_ == Panel::Scripts ? 344.f : side; }
+float Controls::PanelWidth() const { return panel_ == Panel::Scripts || panel_ == Panel::Scope ? 344.f : side; }
 SDL_FRect Controls::Grid() const {
   const float size = std::clamp(height_ - dock - 268, 100.f, side - 40);
   return {width_ - side / 2 - size / 2, 80, size, size};
@@ -428,6 +428,10 @@ void Controls::ScriptPanel(float left, const SDL_FPoint* press, SDL_Window* wind
     scripts.Edit(window);
     return;
   }
+  if (button(160, 80, 80, "Sillyscope")) {
+    OpenScope();
+    return;
+  }
   if (button(width - 65, 80, 65, "Unload", false, !scripts.name.empty())) {
     scripts.Unload();
     return;
@@ -484,6 +488,142 @@ void Controls::ScriptPanel(float left, const SDL_FPoint* press, SDL_Window* wind
     }
   }
 }
+namespace {
+struct ScopeSlider {
+  ScopeField field;
+  const char* name;
+  int low, high;
+};
+constexpr ScopeSlider scope_sliders[] = {{ScopeField::XSweep, "X sweep", -128, 127},
+                                         {ScopeField::YSweep, "Y sweep", -128, 127},
+                                         {ScopeField::XPhase, "X phase", 0, 255},
+                                         {ScopeField::YPhase, "Y phase", 0, 255},
+                                         {ScopeField::Trail, "Trail length", 2, 256}};
+constexpr float scope_track_x = 111, scope_track_w = 142;
+}  // namespace
+
+void Controls::OpenScope() {
+  if (!scripts.OpenScope()) {
+    panel_ = Panel::Scripts;
+    return;
+  }
+  if (!scripts.ScopeValue(scope_trace_, ScopeField::Enabled) &&
+      scripts.ScopeValue(1 - scope_trace_, ScopeField::Enabled))
+    scope_trace_ = 1 - scope_trace_;
+  panel_ = Panel::Scope;
+}
+
+void Controls::MoveScopeSlider(float x) {
+  const auto& slider = scope_sliders[scope_slider_];
+  float start = width_ - PanelWidth() + 16 + scope_track_x;
+  float fraction = std::clamp((x - start) / scope_track_w, 0.f, 1.f);
+  scripts.SetScopeValue(scope_trace_, slider.field,
+                        slider.low + int(std::round(fraction * (slider.high - slider.low))));
+}
+
+void Controls::ScopePanel(const SDL_FPoint* press) {
+  const float x = width_ - PanelWidth() + 16;
+  auto hit = [&](SDL_FRect box) { return press && Inside(press->x, press->y, box); };
+  auto button = [&](SDL_FRect box, const char* label, bool active = false, bool enabled = true) {
+    if (press) return enabled && hit(box);
+    Fill(box, active ? edge : dock_bg);
+    Text(box.x + 7, box.y + 3, label, 13, !enabled ? dim : active ? accent : ink);
+    if (active) Fill({box.x, box.y + box.h - 2, box.w, 2}, accent);
+    return false;
+  };
+  if (button({x + 192, 14, 74, 25}, "Examples")) {
+    panel_ = Panel::Scripts;
+    return;
+  }
+  for (int i = 0; i < 2; ++i) {
+    if (button({x + 66 * i, 52, 62, 26}, i == 0 ? "Trace 1" : "Trace 2", scope_trace_ == i)) {
+      scope_trace_ = i;
+      return;
+    }
+  }
+  const int trace = scope_trace_;
+  bool enabled = scripts.ScopeValue(trace, ScopeField::Enabled) != 0;
+  bool lines = scripts.ScopeValue(trace, ScopeField::Laser) != 0;
+  if (button({x + 157, 52, 68, 26}, enabled ? "On" : "Off", enabled))
+    scripts.SetScopeValue(trace, ScopeField::Enabled, !enabled);
+  if (button({x + 230, 52, 82, 26}, lines ? "Lines" : "Dots", lines))
+    scripts.SetScopeValue(trace, ScopeField::Laser, !lines);
+
+  for (int axis = 0; axis < 2; ++axis) {
+    auto field = axis == 0 ? ScopeField::XWave : ScopeField::YWave;
+    float y = 90.f + 34 * axis;
+    if (!press)
+      Text(x, y + 5, axis == 0 ? "X wave" : "Y wave", 14, scripts.ScopeEdited(trace, field) ? accent : ink);
+    for (int wave = 1; wave <= 8; ++wave) {
+      SDL_FRect box{x + 60 + (wave - 1) * 32.f, y, 29, 29};
+      if (hit(box)) {
+        scripts.SetScopeValue(trace, field, wave);
+        return;
+      }
+      if (press) continue;
+      bool selected = wave == scripts.ScopeValue(trace, field);
+      auto colour = selected ? accent : muted;
+      Fill(box, selected ? edge : dock_bg);
+      const auto& samples = scripts.ScopeWave(wave);
+      auto sampleY = [&](int i) { return y + 10 - samples[i] * 7.f / 128; };
+      for (int j = 0; j < 22; ++j)
+        Line(box.x + 3 + j, sampleY(j * 255 / 22), box.x + 4 + j, sampleY((j + 1) * 255 / 22), colour);
+      char number[]{char('0' + wave), 0};
+      Text(box.x + 11, y + 15, number, 10, colour);
+      if (selected) Fill({box.x, y + 27, box.w, 2}, accent);
+    }
+  }
+
+  const float step = std::clamp((height_ - dock - 232.f) / 5, 26.f, 40.f);
+  for (int i = 0; i < int(std::size(scope_sliders)); ++i) {
+    const auto& slider = scope_sliders[i];
+    const float y = 164 + i * step;
+    const int value = scripts.ScopeValue(trace, slider.field);
+    if (!press) {
+      Text(x, y + 1, slider.name, 14, scripts.ScopeEdited(trace, slider.field) ? accent : ink);
+      const float fill = scope_track_w * (value - slider.low) / (slider.high - slider.low);
+      Fill({x + scope_track_x, y + 10, scope_track_w, 2}, edge);
+      Fill({x + scope_track_x, y + 10, fill, 2}, accent);
+      Dot(renderer_, x + scope_track_x + fill, y + 11, 4, accent);
+      Text(x + 284, y + 1, std::to_string(value).c_str(), 13, muted);
+    }
+    if (button({x + 82, y, 22, 22}, "-")) {
+      scripts.SetScopeValue(trace, slider.field, std::max(slider.low, value - 1));
+      return;
+    }
+    if (button({x + 257, y, 22, 22}, "+")) {
+      scripts.SetScopeValue(trace, slider.field, std::min(slider.high, value + 1));
+      return;
+    }
+    if (hit({x + scope_track_x - 5, y, scope_track_w + 9, 23})) {
+      scope_slider_ = i;
+      drag_ = Drag::ScopeSlider;
+      MoveScopeSlider(press->x);
+      return;
+    }
+  }
+  const float y = 165 + 5 * step;
+  if (!press) Text(x, y + 2, "Colour", 14, scripts.ScopeEdited(trace, ScopeField::Colour) ? accent : ink);
+  const auto colours = scripts.Displayed(palette.colours);
+  int current = scripts.ScopeValue(trace, ScopeField::Colour);
+  for (int i = 0; i < 16; ++i) {
+    SDL_FRect box{x + 56 + i * 16.f, y, 16, 23};
+    if (hit(box)) {
+      scripts.SetScopeValue(trace, ScopeField::Colour, i);
+      return;
+    }
+    if (!press) {
+      Fill({box.x, box.y, 15, 18}, colours[i]);
+      if (current == i) Fill({box.x, y + 20, 15, 3}, ink);
+    }
+  }
+  bool edited = false;
+  for (int field = 0; field < int(ScopeField::Count); ++field)
+    edited |= scripts.ScopeEdited(trace, ScopeField(field));
+  if (button({x, y + 34, 95, 25}, "Follow KML", false, edited)) scripts.FollowScope(trace);
+  if (!press) Text(x + 104, y + 38, edited ? "Live edits on this trace" : "Following KML", 12, muted);
+}
+
 void Controls::DrawLevelThumbnail(const Patterns& patterns, int level, SDL_FRect bounds) {
   const float unit = std::min(bounds.w, bounds.h) / (2 * patterns.decay_radius + 1);
   for (const auto& p : patterns.decay) {
@@ -908,6 +1048,7 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
        : panel_ == Panel::Timing   ? "Timing"
        : panel_ == Panel::Levels   ? "Levels"
        : panel_ == Panel::Scripts  ? "KML example browser"
+       : panel_ == Panel::Scope    ? "Sillyscope"
        : panel_ == Panel::Files    ? "Files"
        : panel_ == Panel::Palette  ? "Palette"
        : effect == Effect::Line    ? "Line"
@@ -915,13 +1056,17 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
                                    : "Expandor",
        panel_ == Panel::Symmetry ? 20 : 23, ink);
   if (decay && panel_ == Panel::Pattern) Text(left + 79, 18, "Levels", 13, accent);
-  if (panel_ != Panel::Scripts) {
+  if (panel_ != Panel::Scripts && panel_ != Panel::Scope) {
     Text(width_ - 123, 18, "Undo", 13, undo_.empty() ? dim : ink);
     Text(width_ - 83, 18, "Redo", 13, redo_.empty() ? dim : ink);
   }
   Line(width_ - 32, 22, width_ - 22, 32, muted);
   Line(width_ - 22, 22, width_ - 32, 32, muted);
   const auto g = Grid();
+  if (panel_ == Panel::Scope) {
+    ScopePanel(nullptr);
+    return;
+  }
   if (panel_ == Panel::Bank) {
     DrawBank(patterns, shown);
     return;
@@ -969,6 +1114,8 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
     Text(x, 185, patch_status_, 14, muted);
     Fill({x, 215, side - 40, 38}, dock_bg);
     Text(x + 12, 222, "KML scripts and examples", 15, accent);
+    Fill({x, 260, side - 40, 38}, dock_bg);
+    Text(x + 12, 267, "Live Sillyscope", 15, ink);
     return;
   }
   if (panel_ == Panel::Palette) {
@@ -1229,7 +1376,7 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
                                             : ink);
     }
   }
-  if (help || gesture.Empty()) {
+  if (help || (gesture.Empty() && panel_ != Panel::Scope)) {
     Text(18, 14, "Hold left mouse to paint", 16, muted);
     if (help) {
       Text(18, 40, "1 / 2 / 3   Pattern       L   Loop       M   Mirror", 14, muted);
@@ -1243,7 +1390,8 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
 bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, double now, SDL_Window* window) {
   bool filling_gradient = std::exchange(gradient_armed_, false);
   if (!visible_ || Inside(x, y, Canvas())) return false;
-  if (panel_ != Panel::None && panel_ != Panel::Scripts && Inside(x, y, {width_ - 131, 8, 87, 38})) {
+  if (panel_ != Panel::None && panel_ != Panel::Scripts && panel_ != Panel::Scope &&
+      Inside(x, y, {width_ - 131, 8, 87, 38})) {
     UndoRedo(patterns, x >= width_ - 91);
     return true;
   }
@@ -1288,6 +1436,11 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   const float left = width_ - PanelWidth();
   if (Inside(x, y, {width_ - 44, 8, 40, 40})) {
     panel_ = Panel::None;
+    return true;
+  }
+  if (panel_ == Panel::Scope) {
+    SDL_FPoint press{x, y};
+    ScopePanel(&press);
     return true;
   }
   if (panel_ == Panel::Pattern && effect == Effect::Decay && Inside(x, y, {left + 74, 8, 42, 35})) {
@@ -1341,6 +1494,10 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
     return true;
   }
   if (panel_ == Panel::Files) {
+    if (Inside(x, y, {left + 20, 260, side - 40, 38})) {
+      OpenScope();
+      return true;
+    }
     if (Inside(x, y, {left + 20, 215, side - 40, 38})) {
       panel_ = Panel::Scripts;
       if (scripts.name.empty()) scripts.LoadExample(0);
@@ -1468,6 +1625,10 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   return true;
 }
 void Controls::Move(float x, float y, Patterns& patterns) {
+  if (drag_ == Drag::ScopeSlider) {
+    MoveScopeSlider(x);
+    return;
+  }
   const float start = width_ - side + 20;
   if (drag_ == Drag::PaintTime || drag_ == Drag::RestTime) {
     AdjustTiming(x, 0, drag_ == Drag::RestTime);

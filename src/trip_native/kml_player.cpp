@@ -187,6 +187,7 @@ bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const st
     t.osc[5].phase = 85;
     t.osc[8].phase = 8;
     t.osc[9].phase = 15;
+    for (auto& osc : t.osc) osc.sampled = SampleOsc(osc);
   }
   for (size_t i = 0; i < media_.maps.size(); ++i) maps_[i] = std::move(media_.maps[i]);
   return true;
@@ -252,9 +253,75 @@ void KmlPlayer::Stop() {
   starfield_ = false;
   stars_.clear();
   for (auto& t : traces_) {
+    t.edits = {};
     t.on = 0;
     t.points.clear();
   }
+}
+bool KmlPlayer::OpenScope() {
+  if (!name.empty()) return true;
+  std::vector<uint8_t> bytes;
+  if (!KmlBank{}.Encode(bytes, machine.error) || !Load(bytes, "Untitled", directory, {})) return false;
+  // A fresh instrument also works without a disk wavetable. Keep the loaded
+  // shapes when available, otherwise give the eight selectors distinct waves.
+  if (std::all_of(waves_.begin() + 1, waves_.end(), [&](const auto& wave) { return wave == waves_[0]; })) {
+    for (int i = 0; i < 256; ++i) {
+      double phase = i / 256.0, angle = phase * 2 * std::numbers::pi;
+      waves_[1][i] = int8_t(127 * (1 - 4 * std::abs(phase - .5)));
+      waves_[2][i] = int8_t(i - 128);
+      waves_[3][i] = int8_t(127 - i);
+      waves_[4][i] = i < 128 ? 127 : -127;
+      waves_[5][i] = i < 64 ? 127 : -127;
+      waves_[6][i] = int8_t(127 * (2 * std::abs(std::sin(angle)) - 1));
+      waves_[7][i] = int8_t(90 * std::sin(angle) + 36 * std::sin(3 * angle));
+    }
+  }
+  traces_[0].on = traces_[0].laser = 1;
+  return true;
+}
+
+int KmlPlayer::SampleOsc(const Osc& o) const {
+  return o.wave < 1 ? o.phase : ScopeWave(o.wave)[o.phase & 255] * o.amplitude / 128;
+}
+
+int KmlPlayer::ScopeValue(int trace, ScopeField field) const {
+  const auto& t = traces_[trace];
+  if (auto edit = t.edits[int(field)]) return *edit;
+  using enum ScopeField;
+  switch (field) {
+    case Enabled:
+      return t.on;
+    case Laser:
+      return t.laser;
+    case XWave:
+      return ((t.xwave - 1) & 7) + 1;
+    case YWave:
+      return ((t.ywave - 1) & 7) + 1;
+    case XSweep:
+    case YSweep:
+      return ((t.osc[int(field) - int(XSweep)].sampled + 128) & 255) - 128;
+    case XPhase:
+    case YPhase:
+      return t.osc[2 + int(field) - int(XPhase)].sampled & 255;
+    case Trail:
+      return std::clamp(2 + std::abs(t.osc[8].sampled), 2, 256);
+    case Colour:
+      return t.osc[9].sampled & 15;
+    default:
+      return 0;
+  }
+}
+bool KmlPlayer::ScopeEdited(int trace, ScopeField field) const {
+  return traces_[trace].edits[int(field)].has_value();
+}
+void KmlPlayer::SetScopeValue(int trace, ScopeField field, int value) {
+  traces_[trace].edits[int(field)] = value;
+  if (field == ScopeField::Enabled && !value) traces_[trace].points.clear();
+}
+void KmlPlayer::FollowScope(int trace) {
+  auto& t = traces_[trace];
+  t.edits = {};
+  if (!t.on) t.points.clear();
 }
 void KmlPlayer::Unload() {
   ++bank_revision_;
@@ -529,46 +596,53 @@ void KmlPlayer::Effects() {
     }
     ++it;
   }
-  for (auto& t : traces_)
-    if (t.on) {
-      int values[10]{};
-      for (int i = 0; i < 10; ++i) {
-        auto& o = t.osc[i];
-        values[i] = o.wave < 1 ? o.phase : waves_[(o.wave - 1) & 7][o.phase & 255] * o.amplitude / 128;
+  for (int index = 0; index < int(traces_.size()); ++index) {
+    auto& t = traces_[index];
+    if (ScopeValue(index, ScopeField::Enabled)) {
+      for (auto& o : t.osc) {
+        o.sampled = SampleOsc(o);
         if (o.wave > 0) o.phase = (o.phase + o.speed) & 255;
       }
-      t.x = (t.x + values[0]) & 255;
-      t.y = (t.y + values[1]) & 255;
-      t.points.push_back(
-          {160 + values[6] + waves_[(t.xwave - 1) & 7][(t.x + values[2]) & 255] * values[4] / 128,
-           100 + values[7] + waves_[(t.ywave - 1) & 7][(t.y + values[3]) & 255] * values[5] / 128});
-      while (t.points.size() > size_t(std::clamp(2 + std::abs(values[8]), 2, 256))) t.points.pop_front();
-      t.colour = values[9] & 15;
+      t.x = (t.x + ScopeValue(index, ScopeField::XSweep)) & 255;
+      t.y = (t.y + ScopeValue(index, ScopeField::YSweep)) & 255;
+      auto coordinate = [&](int phase, ScopeField wave, ScopeField offset, int axis) {
+        return t.osc[6 + axis].sampled +
+               ScopeWave(ScopeValue(index, wave))[(phase + ScopeValue(index, offset)) & 255] *
+                   t.osc[4 + axis].sampled / 128;
+      };
+      t.points.push_back({160 + coordinate(t.x, ScopeField::XWave, ScopeField::XPhase, 0),
+                          100 + coordinate(t.y, ScopeField::YWave, ScopeField::YPhase, 1)});
+      while (t.points.size() > size_t(ScopeValue(index, ScopeField::Trail))) t.points.pop_front();
     }
+  }
 }
 void KmlPlayer::DrawEffects(int w, int h) {
-  for (const auto& t : traces_)
-    if (t.on) {
+  for (int index = 0; index < int(traces_.size()); ++index) {
+    const auto& t = traces_[index];
+    if (ScopeValue(index, ScopeField::Enabled)) {
+      const bool laser = ScopeValue(index, ScopeField::Laser) != 0;
+      const int colour = ScopeValue(index, ScopeField::Colour);
       std::array<SDL_Point, 8> previous{};
       bool first = true;
       for (auto pt : t.points) {
-        if (t.laser) {
+        if (laser) {
           int mask = (fx_ & 1) ? sym_[0] : 1;
           for (int i = 0; i < 8; ++i)
             if (mask & (1 << i)) {
               auto q = SymmetryCopy({float(pt.x), float(pt.y), 1, 1}, 320, 200,
                                     (i & ~3) | ((i ^ (i >> 1)) & 1) | (i & 2));
               SDL_Point p{int(q.x * w / 320.f), int(q.y * h / 200.f)};
-              if (!first) canvas.EffectLine(previous[i].x, previous[i].y, p.x, p.y, t.colour);
+              if (!first) canvas.EffectLine(previous[i].x, previous[i].y, p.x, p.y, colour);
               previous[i] = p;
             }
         } else
           Transform(pt.x, pt.y, [&](SDL_Point p) {
-            canvas.EffectRect(p.x * w / 320.f, p.y * h / 200.f, 1, 1, t.colour);
+            canvas.EffectRect(p.x * w / 320.f, p.y * h / 200.f, 1, 1, colour);
           });
         first = false;
       }
     }
+  }
   for (const auto& star : stars_)
     for (auto pt : star.trail)
       Transform(pt.x, pt.y, [&](SDL_Point p) {
@@ -668,7 +742,7 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
       for (int i = 0; i < 2; ++i)
         if (v[i] >= 0) {
           traces_[i].on = v[i] & 1;
-          if (!traces_[i].on) traces_[i].points.clear();
+          if (!ScopeValue(i, ScopeField::Enabled)) traces_[i].points.clear();
         }
       break;
     case SSTATE:
@@ -693,9 +767,12 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
     case XCENTRE:
     case YCENTRE:
     case SCTRAIL:
-    case COLOUR:
-      trace.osc[int(op) - int(XSWEEP)] = {b, c, v[3], v[4]};
+    case COLOUR: {
+      auto& oscillator = trace.osc[int(op) - int(XSWEEP)];
+      oscillator = {b, c, v[3], v[4]};
+      oscillator.sampled = SampleOsc(oscillator);
       break;
+    }
     case USER_WAVE:
       v[2] = waves_[(a - 1) & 7][b & 255];
       return 4;
