@@ -75,7 +75,7 @@ class Controls : public InstrumentSettings {
   std::optional<EditState> before_edit_;
   std::deque<EditState> undo_, redo_;
   enum class Panel { None, Pattern, Palette, Files };
-  enum class Drag { None, Vector, Delay, Channel, Range, Speed };
+  enum class Drag { None, Origin, Vector, Lifetime, Delay, Channel, Range, Speed };
   void Text(float x, float y, const char* value, float size, SDL_Color colour);
   void Fill(SDL_FRect rect, SDL_Color colour);
   void Line(float x, float y, float end_x, float end_y, SDL_Color colour);

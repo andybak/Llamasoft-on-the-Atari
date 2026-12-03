@@ -35,6 +35,8 @@ struct PatternDefinitions {
       {4, -4, 4, 2, 2, 11}, {5, -8, 0, 3, 1, 10},  {5, 8, 0, 3, 1, 10},
   };
   static constexpr int kDecayLevels = 6;
+  static constexpr int kMaxExpandorLifetime = 32;
+  int expandor_lifetime = 10;  // Velocity steps after the initial plot.
   std::array<MovingPoint, 4> expandor = {{
       {0, -2, 0.75f, -2.5f, 15},
       {2, 0, 2.5f, 0.75f, 14},

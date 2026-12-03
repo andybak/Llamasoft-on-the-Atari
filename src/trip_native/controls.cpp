@@ -109,7 +109,7 @@ SDL_FRect Controls::Canvas() const {
           std::max(1.f, height_ - (visible_ ? dock : 0))};
 }
 SDL_FRect Controls::Grid() const {
-  const float size = std::clamp(height_ - dock - 194, 100.f, side - 40);
+  const float size = std::clamp(height_ - dock - (effect == Effect::Expandor ? 268 : 194), 100.f, side - 40);
   return {width_ - side / 2 - size / 2, 80, size, size};
 }
 float Controls::SliderY() const { return Grid().y + Grid().h + 78; }
@@ -123,7 +123,13 @@ SDL_FPoint Controls::Origin(const MovingPoint& p) const {
 }
 SDL_FPoint Controls::Tip(const MovingPoint& p) const {
   auto a = Origin(p);
-  const float scale = Grid().w / 13;
+  auto g = Grid();
+  float scale = g.w / 13;
+  // Keep the arrowhead reachable when moving the start puts its endpoint off the grid.
+  if (p.vx > 0) scale = std::min(scale, (g.x + g.w - 5 - a.x) / p.vx);
+  if (p.vx < 0) scale = std::min(scale, (g.x + 5 - a.x) / p.vx);
+  if (p.vy > 0) scale = std::min(scale, (g.y + g.h - 5 - a.y) / p.vy);
+  if (p.vy < 0) scale = std::min(scale, (g.y + 5 - a.y) / p.vy);
   return {a.x + p.vx * scale, a.y + p.vy * scale};
 }
 bool PaletteSettings::operator==(const PaletteSettings& other) const {
@@ -211,8 +217,8 @@ void Controls::DrawPanel(const Patterns& patterns, int phase) {
        : decay                    ? "Decay"
                                   : "Expandor",
        23, ink);
-  Text(width_ - 138, 18, "Undo", 13, undo_.empty() ? dim : ink);
-  Text(width_ - 90, 18, "Redo", 13, redo_.empty() ? dim : ink);
+  Text(width_ - 123, 18, "Undo", 13, undo_.empty() ? dim : ink);
+  Text(width_ - 83, 18, "Redo", 13, redo_.empty() ? dim : ink);
   Line(width_ - 32, 22, width_ - 22, 32, muted);
   Line(width_ - 22, 22, width_ - 32, 32, muted);
   const auto g = Grid();
@@ -259,7 +265,8 @@ void Controls::DrawPanel(const Patterns& patterns, int phase) {
     Text(x + 117, 323, direction == 1 ? "Forward" : "Reverse", 15, ink);
     return;
   }
-  Text(x, 49, decay ? "Click a cell to add or remove a point" : "Drag an arrowhead to set velocity", 13,
+  Text(x, 49,
+       decay ? "Click a cell to add or remove a point" : "Drag a start square or arrowhead", 13,
        muted);
   Fill(g, field);
   const float cx = g.x + g.w / 2, cy = g.y + g.h / 2;
@@ -276,14 +283,15 @@ void Controls::DrawPanel(const Patterns& patterns, int phase) {
       auto a = Origin(patterns.expandor[i]), b = Tip(patterns.expandor[i]);
       const auto c = points[i];
       Line(a.x, a.y, b.x, b.y, c);
-      Dot(renderer_, a.x, a.y, 3, c);
+      Fill({a.x - 4, a.y - 4, 8, 8}, c);
+      Fill({a.x - 2, a.y - 2, 4, 4}, field);
       const float len = std::hypot(b.x - a.x, b.y - a.y);
       if (len > 5) {
         const float ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
         Line(b.x, b.y, b.x - 9 * ux + 4 * uy, b.y - 9 * uy - 4 * ux, c);
         Line(b.x, b.y, b.x - 9 * ux - 4 * uy, b.y - 9 * uy + 4 * ux, c);
       }
-      Dot(renderer_, b.x, b.y, i == point_ ? 5 : 4, c);
+      if (len > 1) Dot(renderer_, b.x, b.y, i == point_ ? 5 : 4, c);
     }
   } else {
     const float unit = g.w / 19;
@@ -316,6 +324,21 @@ void Controls::DrawPanel(const Patterns& patterns, int phase) {
   float knob = x + (side - 40) * (delay_ticks - 1) / 11;
   Fill({x, sy, knob - x, 3}, accent);
   Dot(renderer_, knob, sy + 1, 6, accent);
+  if (!decay) {
+    const int slot = patterns.expandor[point_].colour;
+    std::snprintf(value, sizeof(value), "Slot %02d", slot);
+    Text(x, sy + 14, "Point start colour", 14, muted);
+    Text(width_ - 67, sy + 14, value, 14, ink);
+    const float sw = (side - 40) / 16;
+    for (int i = 0; i < 16; ++i) Fill({x + i * sw, sy + 36, sw + .25f, 15}, palette.colours[i]);
+    Fill({x + slot * sw, sy + 53, sw, 2}, accent);
+    Text(x, sy + 62, "Pattern lifetime", 14, muted);
+    std::snprintf(value, sizeof(value), "%d steps", patterns.expandor_lifetime);
+    Text(width_ - 76, sy + 62, value, 14, ink);
+    Fill({x, sy + 89, side - 40, 3}, edge);
+    Dot(renderer_, x + (side - 40) * (patterns.expandor_lifetime - 1) / (Patterns::kMaxExpandorLifetime - 1),
+        sy + 90, 6, accent);
+  }
 }
 
 void Controls::Draw(const Patterns& patterns, const Gesture& gesture, int phase, bool fullscreen) {
@@ -364,8 +387,8 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, int phase,
 
 bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, double now, SDL_Window* window) {
   if (!visible_ || Inside(x, y, Canvas())) return false;
-  if (panel_ != Panel::None && Inside(x, y, {width_ - 148, 8, 104, 38})) {
-    UndoRedo(patterns, x >= width_ - 100);
+  if (panel_ != Panel::None && Inside(x, y, {width_ - 131, 8, 87, 38})) {
+    UndoRedo(patterns, x >= width_ - 91);
     return true;
   }
   BeginEdit(patterns);
@@ -433,6 +456,11 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   } else if (Inside(x, y, {left + 12, SliderY() - 10, side - 24, 24})) {
     drag_ = Drag::Delay;
     Move(x, y, patterns);
+  } else if (!decay && Inside(x, y, {left + 20, SliderY() + 33, side - 40, 24})) {
+    patterns.expandor[point_].colour = std::clamp(int((x - left - 20) * 16 / (side - 40)), 0, 15);
+  } else if (!decay && Inside(x, y, {left + 12, SliderY() + 80, side - 24, 22})) {
+    drag_ = Drag::Lifetime;
+    Move(x, y, patterns);
   } else if (Inside(x, y, g)) {
     if (decay) {
       int dx = int((x - g.x) * 19 / g.w) - 9, dy = int((y - g.y) * 19 / g.h) - 9;
@@ -445,19 +473,24 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
         pts.erase(at);
     } else {
       float nearest = 12;
-      grab_ = {0, 0};
+      drag_ = Drag::Vector;
+      grab_ = {};
       for (int offset = 0, first = point_; offset < 4; ++offset) {
-        int i = (first + offset) % 4;
-        auto tip = Tip(patterns.expandor[i]);
-        float dist = std::hypot(tip.x - x, tip.y - y);
-        if (dist < nearest) {
-          nearest = dist;
-          point_ = i;
-          grab_ = {tip.x - x, tip.y - y};
+        const int i = (first + offset) % 4;
+        const auto& point = patterns.expandor[i];
+        for (auto handle : {Drag::Origin, Drag::Vector}) {
+          const auto at = handle == Drag::Vector ? Tip(point) : Origin(point);
+          float distance = std::hypot(at.x - x, at.y - y);
+          if (distance < nearest) {
+            nearest = distance;
+            point_ = i;
+            drag_ = handle;
+            grab_ = {at.x - x, at.y - y};
+          }
         }
       }
-      drag_ = Drag::Vector;
-      Move(x, y, patterns);
+      // A handle press just selects it. Clicking empty space sets the chosen point's velocity.
+      if (nearest == 12) Move(x, y, patterns);
     }
   }
   return true;
@@ -477,6 +510,14 @@ void Controls::Move(float x, float y, Patterns& patterns) {
   } else if (drag_ == Drag::Delay) {
     float t = std::clamp((x - width_ + side - 20) / (side - 40), 0.f, 1.f);
     delay_ticks = 1 + int(std::round(t * 11));
+  } else if (drag_ == Drag::Lifetime) {
+    const float t = std::clamp((x - start) / (side - 40), 0.f, 1.f);
+    patterns.expandor_lifetime = 1 + int(std::round(t * (Patterns::kMaxExpandorLifetime - 1)));
+  } else if (drag_ == Drag::Origin) {
+    const auto g = Grid();
+    auto& p = patterns.expandor[point_];
+    p.dx = std::clamp(((x + grab_.x - g.x) / g.w - .5f) * 14, -6.f, 6.f);
+    p.dy = std::clamp(((y + grab_.y - g.y) / g.h - .5f) * 14, -6.f, 6.f);
   } else if (drag_ == Drag::Vector) {
     auto g = Grid();
     auto& p = patterns.expandor[point_];

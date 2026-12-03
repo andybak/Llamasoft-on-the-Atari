@@ -42,11 +42,12 @@ bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& pattern
   if (!GetTempFileNameW(path.parent_path().c_str(), L"tat", 0, temporary)) return false;
   std::ofstream out{fs::path(temporary)};
   out.imbue(std::locale::classic());
-  out << std::setprecision(std::numeric_limits<double>::max_digits10) << "Trip-A-Tron 1\n"
+  out << std::setprecision(std::numeric_limits<double>::max_digits10) << "Trip-A-Tron 2\n"
       << (ui.effect == Effect::Expandor) << ' ' << ui.mirror << ' ' << ui.delay_ticks << '\n'
       << ui.palette.first << ' ' << ui.palette.last << ' ' << ui.palette.speed << ' ' << ui.direction << ' '
       << ui.cycle << ' ' << std::fmod(phase, ui.palette.Length()) << '\n';
   for (auto c : ui.palette.colours) out << +c.r << ' ' << +c.g << ' ' << +c.b << '\n';
+  out << patterns.expandor_lifetime << '\n';
   for (auto p : patterns.expandor)
     out << p.dx << ' ' << p.dy << ' ' << p.vx << ' ' << p.vy << ' ' << p.colour << '\n';
   out << patterns.decay.size() << '\n';
@@ -70,7 +71,7 @@ bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, double& p
   bool expandor, mirror, cycle;
   double new_phase;
   PaletteSettings palette;
-  if (!(file >> magic >> version) || magic != "Trip-A-Tron" || version != 1 ||
+  if (!(file >> magic >> version) || magic != "Trip-A-Tron" || (version != 1 && version != 2) ||
       !(file >> expandor >> mirror >> delay >> palette.first >> palette.last >> palette.speed >> direction >>
         cycle >> new_phase) ||
       delay < 1 || delay > 12 || palette.first < 1 || palette.last > 15 || palette.first > palette.last ||
@@ -83,6 +84,9 @@ bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, double& p
     c = {Uint8(r), Uint8(g), Uint8(b), 255};
   }
   Patterns loaded;
+  if (version == 2 && (!(file >> loaded.expandor_lifetime) || loaded.expandor_lifetime < 1 ||
+                       loaded.expandor_lifetime > Patterns::kMaxExpandorLifetime))
+    return false;
   for (auto& p : loaded.expandor) {
     if (!(file >> p.dx >> p.dy >> p.vx >> p.vy >> p.colour) ||
         !(std::abs(p.dx) <= 6 && std::abs(p.dy) <= 6 && std::abs(p.vx) <= 13 && std::abs(p.vy) <= 13) ||
