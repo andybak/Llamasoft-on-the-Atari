@@ -109,10 +109,22 @@ SDL_FRect Controls::Canvas() const {
           std::max(1.f, height_ - (visible_ ? dock : 0))};
 }
 SDL_FRect Controls::Grid() const {
-  const float size = std::clamp(height_ - dock - (effect == Effect::Expandor ? 268 : 194), 100.f, side - 40);
+  const float size = std::clamp(height_ - dock - 268, 100.f, side - 40);
   return {width_ - side / 2 - size / 2, 80, size, size};
 }
 float Controls::SliderY() const { return Grid().y + Grid().h + 78; }
+void Controls::PickDecayMark(float x, float y) {
+  const auto g = Grid();
+  if (visible_ && panel_ == Panel::Pattern && effect == Effect::Decay && Inside(x, y, g))
+    decay_cell_ = {int((x - g.x) * 19 / g.w) - 9, int((y - g.y) * 19 / g.h) - 9};
+}
+int Controls::SelectedDecayMark(const Patterns& patterns) const {
+  const auto& pts = patterns.decay;
+  auto it = std::find_if(pts.begin(), pts.end(), [&](const DecayPoint& p) {
+    return p.level == level_ && std::lround(p.dx) == decay_cell_.x && std::lround(p.dy) == decay_cell_.y;
+  });
+  return it == pts.end() ? -1 : int(it - pts.begin());
+}
 SDL_FRect Controls::DockItem(int i) const {
   constexpr float bounds[] = {0, .25f, .44f, .58f, .72f, .86f, 1};
   return {width_ * bounds[i], height_ - dock, width_ * (bounds[i + 1] - bounds[i]), dock};
@@ -265,8 +277,7 @@ void Controls::DrawPanel(const Patterns& patterns, int phase) {
     Text(x + 117, 323, direction == 1 ? "Forward" : "Reverse", 15, ink);
     return;
   }
-  Text(x, 49,
-       decay ? "Click a cell to add or remove a point" : "Drag a start square or arrowhead", 13,
+  Text(x, 49, decay ? "Click to toggle. Right-click to edit." : "Drag a start square or arrowhead", 13,
        muted);
   Fill(g, field);
   const float cx = g.x + g.w / 2, cy = g.y + g.h / 2;
@@ -295,11 +306,28 @@ void Controls::DrawPanel(const Patterns& patterns, int phase) {
     }
   } else {
     const float unit = g.w / 19;
-    for (auto p : patterns.decay)
-      if (p.level <= level_) {
-        Fill({cx + (p.dx - .5f) * unit, cy + (p.dy - .5f) * unit, unit, unit},
-             p.level == level_ ? accent : dim);
+    for (const auto& p : patterns.decay) {
+      if (p.level > level_) continue;
+      SDL_FRect box{cx + (p.dx - p.width / 2) * unit, cy + (p.dy - p.height / 2) * unit, p.width * unit,
+                    p.height * unit},
+          clipped;
+      if (!SDL_GetRectIntersectionFloat(&box, &g, &clipped)) continue;
+      auto c = palette.At((p.colour - (level_ - p.level)) & 15, phase);
+      if (p.level < level_) {
+        c.r /= 2;
+        c.g /= 2;
+        c.b /= 2;
       }
+      Fill(clipped, c);
+    }
+    // Centres stay visible when marks overlap or use the background colour.
+    for (const auto& p : patterns.decay)
+      if (p.level == level_) Dot(renderer_, cx + p.dx * unit, cy + p.dy * unit, 1, muted);
+    if (SelectedDecayMark(patterns) >= 0) {
+      SDL_FRect cell{cx + (decay_cell_.x - .5f) * unit, cy + (decay_cell_.y - .5f) * unit, unit, unit};
+      Colour(renderer_, ink);
+      SDL_RenderRect(renderer_, &cell);
+    }
   }
   const int count = decay ? Patterns::kDecayLevels : 4;
   const float tabw = g.w / count, ty = g.y + g.h + 8;
@@ -324,14 +352,32 @@ void Controls::DrawPanel(const Patterns& patterns, int phase) {
   float knob = x + (side - 40) * (delay_ticks - 1) / 11;
   Fill({x, sy, knob - x, 3}, accent);
   Dot(renderer_, knob, sy + 1, 6, accent);
-  if (!decay) {
-    const int slot = patterns.expandor[point_].colour;
+  const int mark = decay ? SelectedDecayMark(patterns) : -1;
+  if (decay && mark < 0) {
+    Text(x, sy + 14, "Select a mark to edit its colour and size", 12, muted);
+    return;
+  }
+  {
+    const int slot = decay ? patterns.decay[mark].colour : patterns.expandor[point_].colour;
     std::snprintf(value, sizeof(value), "Slot %02d", slot);
     Text(x, sy + 14, "Point start colour", 14, muted);
     Text(width_ - 67, sy + 14, value, 14, ink);
     const float sw = (side - 40) / 16;
     for (int i = 0; i < 16; ++i) Fill({x + i * sw, sy + 36, sw + .25f, 15}, palette.colours[i]);
     Fill({x + slot * sw, sy + 53, sw, 2}, accent);
+  }
+  if (decay) {
+    for (int i = 0; i < 2; ++i) {
+      const float start = x + i * 110;
+      const auto& p = patterns.decay[mark];
+      const float size = i == 0 ? p.width : p.height;
+      const int max_size = i == 0 ? 8 : 100;
+      std::snprintf(value, sizeof(value), "%s  %g", i == 0 ? "Width" : "Height", double(size));
+      Text(start, sy + 62, value, 14, muted);
+      Fill({start, sy + 89, 98, 3}, edge);
+      Dot(renderer_, start + 98 * (size - 1) / (max_size - 1), sy + 90, 5, accent);
+    }
+  } else {
     Text(x, sy + 62, "Pattern lifetime", 14, muted);
     std::snprintf(value, sizeof(value), "%d steps", patterns.expandor_lifetime);
     Text(width_ - 76, sy + 62, value, 14, ink);
@@ -456,21 +502,27 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   } else if (Inside(x, y, {left + 12, SliderY() - 10, side - 24, 24})) {
     drag_ = Drag::Delay;
     Move(x, y, patterns);
-  } else if (!decay && Inside(x, y, {left + 20, SliderY() + 33, side - 40, 24})) {
-    patterns.expandor[point_].colour = std::clamp(int((x - left - 20) * 16 / (side - 40)), 0, 15);
+  } else if (Inside(x, y, {left + 20, SliderY() + 33, side - 40, 24})) {
+    const int slot = std::clamp(int((x - left - 20) * 16 / (side - 40)), 0, 15);
+    if (!decay)
+      patterns.expandor[point_].colour = slot;
+    else if (int mark = SelectedDecayMark(patterns); mark >= 0)
+      patterns.decay[mark].colour = slot;
+  } else if (decay && Inside(x, y, {left + 15, SliderY() + 80, side - 30, 22})) {
+    drag_ = x < left + 125 ? Drag::MarkWidth : Drag::MarkHeight;
+    Move(x, y, patterns);
   } else if (!decay && Inside(x, y, {left + 12, SliderY() + 80, side - 24, 22})) {
     drag_ = Drag::Lifetime;
     Move(x, y, patterns);
   } else if (Inside(x, y, g)) {
     if (decay) {
-      int dx = int((x - g.x) * 19 / g.w) - 9, dy = int((y - g.y) * 19 / g.h) - 9;
-      auto& pts = patterns.decay;
-      auto at = std::find_if(pts.begin(), pts.end(),
-                             [&](const auto& p) { return p.level == level_ && p.dx == dx && p.dy == dy; });
-      if (at == pts.end())
-        pts.push_back({level_, float(dx), float(dy), 1, 1, 15 - level_});
+      PickDecayMark(x, y);
+      const int mark = SelectedDecayMark(patterns);
+      if (mark >= 0)
+        patterns.decay.erase(patterns.decay.begin() + mark);
       else
-        pts.erase(at);
+        patterns.decay.push_back(
+            {level_, float(decay_cell_.x), float(decay_cell_.y), 1, 1, (15 - level_) & 15});
     } else {
       float nearest = 12;
       drag_ = Drag::Vector;
@@ -497,7 +549,13 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
 }
 void Controls::Move(float x, float y, Patterns& patterns) {
   const float start = width_ - side + 20;
-  if (drag_ == Drag::Range) {
+  if (drag_ == Drag::MarkWidth || drag_ == Drag::MarkHeight) {
+    const int mark = SelectedDecayMark(patterns);
+    if (mark < 0) return;
+    const bool width = drag_ == Drag::MarkWidth;
+    const float t = std::clamp((x - start - (width ? 0 : 110)) / 98, 0.f, 1.f);
+    (width ? patterns.decay[mark].width : patterns.decay[mark].height) = 1 + std::round(t * (width ? 7 : 99));
+  } else if (drag_ == Drag::Range) {
     const int end = std::clamp(1 + int((x - start) * 15 / (side - 40)), 1, 15);
     palette.first = std::min(range_anchor_, end);
     palette.last = std::max(range_anchor_, end);

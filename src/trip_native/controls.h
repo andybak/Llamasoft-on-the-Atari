@@ -56,6 +56,7 @@ class Controls : public InstrumentSettings {
   void Resize(float width, float height);
   void Draw(const Patterns& patterns, const Gesture& gesture, int phase, bool fullscreen);
   bool Press(float x, float y, Patterns& patterns, Gesture& gesture, double now, SDL_Window* window);
+  void PickDecayMark(float x, float y);
   void Move(float x, float y, Patterns& patterns);
   void Release() { drag_ = Drag::None; }
   void Select(Effect selected);
@@ -75,7 +76,7 @@ class Controls : public InstrumentSettings {
   std::optional<EditState> before_edit_;
   std::deque<EditState> undo_, redo_;
   enum class Panel { None, Pattern, Palette, Files };
-  enum class Drag { None, Origin, Vector, Lifetime, Delay, Channel, Range, Speed };
+  enum class Drag { None, MarkWidth, MarkHeight, Origin, Vector, Lifetime, Delay, Channel, Range, Speed };
   void Text(float x, float y, const char* value, float size, SDL_Color colour);
   void Fill(SDL_FRect rect, SDL_Color colour);
   void Line(float x, float y, float end_x, float end_y, SDL_Color colour);
@@ -83,6 +84,7 @@ class Controls : public InstrumentSettings {
   SDL_FPoint Origin(const MovingPoint& point) const;
   SDL_FPoint Tip(const MovingPoint& point) const;
   SDL_FRect Grid() const;
+  int SelectedDecayMark(const Patterns& patterns) const;
   SDL_FRect DockItem(int index) const;
   float SliderY() const;
   std::future<PatchSelection> dialog_;
@@ -98,6 +100,7 @@ class Controls : public InstrumentSettings {
   Drag drag_ = Drag::None;
   int colour_ = 1, channel_ = 0, range_anchor_ = 1;
   int point_ = 0, level_ = 0;
+  SDL_Point decay_cell_{};
   SDL_FPoint grab_{};
 };
 }  // namespace trip_native

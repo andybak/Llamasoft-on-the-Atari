@@ -80,6 +80,7 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
           return 0;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
+          if (event.button.button == SDL_BUTTON_RIGHT) controls.PickDecayMark(event.button.x, event.button.y);
           if (event.button.button == SDL_BUTTON_LEFT &&
               !controls.Press(event.button.x, event.button.y, patterns, gesture, when, window)) {
             auto canvas = controls.Canvas();

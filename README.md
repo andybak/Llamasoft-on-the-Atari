@@ -244,7 +244,7 @@ collection's Trip-A-Tron.
    The gesture repeats at the speed you drew it. Paint another stroke to replace the loop.
 2. Choose **Expandor** and drag a coloured arrowhead in the side panel to change that point's speed
    and direction. Drag its hollow square to move its starting position. Select a point and pick its starting colour from the swatches. **Pattern lifetime** sets how many velocity steps the whole Expandor takes. Choose **Decay**, select a level thumbnail and click grid cells to add or remove
-   points. The smoothing slider sets the time between stages for new and replayed patterns.
+   points. Right-click the centre of a mark to select it, then set its starting colour, width and height. The grid previews its footprint. The smoothing slider sets the time between stages for new and replayed patterns.
 3. Click **Palette**, select a swatch and drag its RGB sliders to edit the colour. Drag across the lower swatches to choose a cycling range. Set its speed, pause it or reverse it. **Symmetry** toggles four-way
    reflection. Close the side panel with its cross, or press **Tab** to hide or restore all controls.
 4. **1 / 2** select Decay / Expandor, **M** toggles reflection, **C** toggles cycling, and **Space**
