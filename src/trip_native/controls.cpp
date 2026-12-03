@@ -148,23 +148,6 @@ SDL_FPoint Controls::Tip(const MovingPoint& p) const {
   if (p.vy < 0) scale = std::min(scale, (g.y + 5 - a.y) / p.vy);
   return {a.x + p.vx * scale, a.y + p.vy * scale};
 }
-void PaletteSettings::FillGradient(int start, int end) {
-  if (start > end) std::swap(start, end);
-  const auto first_colour = colours[start], last_colour = colours[end];
-  for (int slot = start + 1; slot < end; ++slot) {
-    const float t = float(slot - start) / (end - start);
-    auto channel = [t](Uint8 a, Uint8 b) { return Uint8(std::lround(std::lerp(float(a), float(b), t))); };
-    colours[slot] = {channel(first_colour.r, last_colour.r), channel(first_colour.g, last_colour.g),
-                     channel(first_colour.b, last_colour.b), 255};
-  }
-}
-bool PaletteSettings::operator==(const PaletteSettings& other) const {
-  return first == other.first && last == other.last && speed == other.speed &&
-         std::equal(colours.begin(), colours.end(), other.colours.begin(), [](SDL_Color a, SDL_Color b) {
-           return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
-         });
-}
-
 void Controls::BeginEdit(const Patterns& patterns) {
   EndEdit(patterns);
   before_edit_.emplace(EditState{patterns, *this, level_});
@@ -182,6 +165,7 @@ void Controls::EndEdit(const Patterns& patterns) {
 }
 
 void Controls::ResetHistory() {
+  active_range_ = 0;
   level_ = 0;
   Release();
   before_edit_.reset();
@@ -223,7 +207,7 @@ void Controls::BrowsePatch(SDL_Window* window, bool save) {
   dialog_ = ChoosePatchFile(window, save, patch_path_);
 }
 
-void Controls::FinishPatch(Patterns& patterns, double& phase) {
+void Controls::FinishPatch(Patterns& patterns, PalettePhases& phases) {
   if (!dialog_.valid() || dialog_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
   auto selection = dialog_.get();
   if (selection.failed) {
@@ -231,8 +215,8 @@ void Controls::FinishPatch(Patterns& patterns, double& phase) {
     return;
   }
   if (selection.path.empty()) return;
-  bool ok = saving_ ? SavePatch(selection.path, *this, patterns, phase)
-                    : LoadPatch(selection.path, *this, patterns, phase);
+  bool ok = saving_ ? SavePatch(selection.path, *this, patterns, phases)
+                    : LoadPatch(selection.path, *this, patterns, phases);
   if (ok) patch_path_ = std::move(selection.path);
   patch_status_ = saving_ ? (ok ? "Patch saved" : "Could not save patch")
                           : (ok ? "Patch loaded" : "Could not read patch");
@@ -343,7 +327,7 @@ void Controls::PressLinePanel(float x, float y, Patterns& patterns) {
     }
   }
 }
-void Controls::DrawPanel(const Patterns& patterns, int phase) {
+void Controls::DrawPanel(const Patterns& patterns, const PaletteColours& shown) {
   const float left = width_ - side, x = left + 20;
   Fill({left, 0, side, height_ - dock}, panel_bg);
   Line(left, 0, left, height_ - dock, edge);
@@ -416,17 +400,36 @@ void Controls::DrawPanel(const Patterns& patterns, int phase) {
       std::snprintf(label, sizeof(label), "%d", channels[i]);
       Text(width_ - 47, y - 10, label, 13, ink);
     }
-    Text(x, 203, "Drag across colours to set cycle range", 13, muted);
-    for (int i = 1; i <= 15; ++i) Fill({x + (i - 1) * sw, 228, sw + .4f, 18}, palette.At(i, phase));
-    Fill({x + (palette.first - 1) * sw, 249, palette.Length() * sw, 3}, accent);
-    std::snprintf(label, sizeof(label), "Cycle speed     %d steps/s", palette.speed);
+    const auto& range = palette.ranges[active_range_];
+    Text(x, 201, "Cycle range", 14, muted);
+    const char* tabs[] = {"A", "B", "C", "D"};
+    constexpr SDL_Color range_colours[] = {
+        {249, 213, 119, 255}, {244, 147, 157, 255}, {127, 224, 168, 255}, {147, 185, 255, 255}};
+    for (int i = 0; i < 4; ++i) {
+      const float tx = x + 84 + 31 * i;
+      Fill({tx, 197, 28, 24}, active_range_ == i ? edge : dock_bg);
+      Text(tx + 9, 199, tabs[i], 14, range_colours[i]);
+      if (i == active_range_) Fill({tx, 219, 28, 2}, range_colours[i]);
+    }
+    for (int i = 1; i <= 15; ++i) Fill({x + (i - 1) * sw, 228, sw + .4f, 18}, shown[i]);
+    // Keep all active spans visible while editing one, including overlapping spans.
+    for (int i = 0; i < 4; ++i) {
+      const auto& span = palette.ranges[i];
+      if (span.running || i == active_range_)
+        Fill({x + (span.first - 1) * sw, 248.f + 3 * i, span.Length() * sw, 2}, range_colours[i]);
+    }
+    std::snprintf(label, sizeof(label), "Cycle speed     %d steps/s", range.speed);
     Text(x, 263, label, 14, muted);
     Fill({x, 291, side - 40, 3}, edge);
-    Dot(renderer_, x + (side - 40) * (palette.speed - 1) / 23, 292, 5, accent);
-    Fill({x, 317, 100, 34}, dock_bg);
-    Text(x + 11, 323, cycle ? "Pause" : "Play", 15, ink);
-    Fill({x + 106, 317, 102, 34}, dock_bg);
-    Text(x + 117, 323, direction == 1 ? "Forward" : "Reverse", 15, ink);
+    Dot(renderer_, x + (side - 40) * (range.speed - 1) / 23, 292, 5, accent);
+    std::snprintf(label, sizeof(label), "%s %c", range.running ? "Pause" : "Play", 'A' + active_range_);
+    const char* actions[] = {label, range.direction == 1 ? "Forward" : "Reverse",
+                             cycle ? "Pause all" : "Play all"};
+    for (int i = 0; i < 3; ++i) {
+      Fill({x + 71 * i, 317, 66, 34}, dock_bg);
+      Text(x + 6 + 71 * i, 324, actions[i], 13, ink);
+    }
+    Text(x, 353, "Drag the lower swatches to set the span", 12, muted);
     return;
   }
   if (effect == Effect::Line) {
@@ -468,7 +471,7 @@ void Controls::DrawPanel(const Patterns& patterns, int phase) {
                     p.height * unit},
           clipped;
       if (!SDL_GetRectIntersectionFloat(&box, &g, &clipped)) continue;
-      auto c = palette.At((p.colour - (level_ - p.level)) & 15, phase);
+      auto c = shown[(p.colour - (level_ - p.level)) & 15];
       if (p.level < level_) {
         c.r /= 2;
         c.g /= 2;
@@ -543,9 +546,10 @@ void Controls::DrawPanel(const Patterns& patterns, int phase) {
   }
 }
 
-void Controls::Draw(const Patterns& patterns, const Gesture& gesture, int phase, bool fullscreen) {
+void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const PaletteColours& shown,
+                    bool fullscreen) {
   if (!visible_) return;
-  if (panel_ != Panel::None) DrawPanel(patterns, phase);
+  if (panel_ != Panel::None) DrawPanel(patterns, shown);
   const float y = height_ - dock;
   Fill({0, y, width_, dock}, dock_bg);
   Line(0, y, width_, y, edge);
@@ -567,7 +571,7 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, int phase,
       }
     } else if (i == Palette) {
       const float sw = (b.w - 26) / 15;
-      for (int j = 0; j < 15; ++j) Fill({x + j * sw, y + 34, sw + .4f, 12}, palette.At(j + 1, phase));
+      for (int j = 0; j < 15; ++j) Fill({x + j * sw, y + 34, sw + .4f, 12}, shown[j + 1]);
     } else {
       const char* value = i == Mirror   ? (mirror ? "Four-way" : "Off")
                           : i == Files  ? "Open / Save"
@@ -662,15 +666,21 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
     } else if (Inside(x, y, {start + 14, 112, side - 84, 81})) {
       channel_ = std::clamp(int((y - 112) / 27), 0, 2);
       drag_ = Drag::Channel;
-    } else if (Inside(x, y, {start, 225, side - 40, 30})) {
+    } else if (Inside(x, y, {start + 84, 195, 124, 28})) {
+      active_range_ = int((x - start - 84) / 31);
+    } else if (Inside(x, y, {start, 225, side - 40, 35})) {
       range_anchor_ = slot();
       drag_ = Drag::Range;
     } else if (Inside(x, y, {start - 5, 280, side - 30, 24})) {
       drag_ = Drag::Speed;
-    } else if (Inside(x, y, {start, 317, 100, 34})) {
+    } else if (Inside(x, y, {start, 317, 66, 34})) {
+      auto& r = palette.ranges[active_range_];
+      r.running = !r.running;
+    } else if (Inside(x, y, {start + 71, 317, 66, 34})) {
+      auto& r = palette.ranges[active_range_];
+      r.direction = -r.direction;
+    } else if (Inside(x, y, {start + 142, 317, 66, 34})) {
       cycle = !cycle;
-    } else if (Inside(x, y, {start + 106, 317, 102, 34})) {
-      direction = -direction;
     }
     Move(x, y, patterns);
     return true;
@@ -745,14 +755,15 @@ void Controls::Move(float x, float y, Patterns& patterns) {
     (width ? patterns.decay[mark].width : patterns.decay[mark].height) = 1 + std::round(t * (width ? 7 : 99));
   } else if (drag_ == Drag::Range) {
     const int end = std::clamp(1 + int((x - start) * 15 / (side - 40)), 1, 15);
-    palette.first = std::min(range_anchor_, end);
-    palette.last = std::max(range_anchor_, end);
+    palette.ranges[active_range_].first = std::min(range_anchor_, end);
+    palette.ranges[active_range_].last = std::max(range_anchor_, end);
   } else if (drag_ == Drag::Channel) {
     auto& c = palette.colours[colour_];
     Uint8& component = channel_ == 0 ? c.r : channel_ == 1 ? c.g : c.b;
     component = Uint8(std::round(255 * std::clamp((x - start - 22) / (side - 100), 0.f, 1.f)));
   } else if (drag_ == Drag::Speed) {
-    palette.speed = 1 + int(std::round(23 * std::clamp((x - start) / (side - 40), 0.f, 1.f)));
+    palette.ranges[active_range_].speed =
+        1 + int(std::round(23 * std::clamp((x - start) / (side - 40), 0.f, 1.f)));
   } else if (drag_ == Drag::Delay) {
     float t = std::clamp((x - width_ + side - 20) / (side - 40), 0.f, 1.f);
     delay_ticks = 1 + int(std::round(t * 11));

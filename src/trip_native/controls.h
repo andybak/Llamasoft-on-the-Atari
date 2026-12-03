@@ -10,41 +10,11 @@
 
 namespace trip_native {
 
-struct PaletteSettings {
-  std::array<SDL_Color, 16> colours = {{
-      {0, 0, 0, 255},
-      {31, 18, 83, 255},
-      {63, 30, 143, 255},
-      {95, 46, 207, 255},
-      {95, 92, 255, 255},
-      {45, 153, 246, 255},
-      {35, 202, 224, 255},
-      {85, 240, 198, 255},
-      {178, 255, 183, 255},
-      {255, 246, 184, 255},
-      {255, 201, 120, 255},
-      {255, 139, 89, 255},
-      {250, 80, 125, 255},
-      {212, 62, 172, 255},
-      {175, 93, 225, 255},
-      {255, 229, 255, 255},
-  }};
-
-  int first = 1, last = 15, speed = 6;
-  bool operator==(const PaletteSettings& other) const;
-  void FillGradient(int start, int end);
-  int Length() const { return last - first + 1; }
-  SDL_Color At(int slot, int phase) const {
-    if (slot >= first && slot <= last) slot = first + (slot - first + phase) % Length();
-    return colours[slot];
-  }
-};
-
 struct InstrumentSettings {
   PaletteSettings palette;
   Effect effect = Effect::Expandor;
   bool mirror = true, cycle = true;
-  int direction = 1, delay_ticks = 4;
+  int delay_ticks = 4;
   bool operator==(const InstrumentSettings&) const = default;
 };
 
@@ -53,9 +23,9 @@ class Controls : public InstrumentSettings {
   explicit Controls(SDL_Renderer* renderer);
   ~Controls();
   void BrowsePatch(SDL_Window* window, bool save);
-  void FinishPatch(Patterns& patterns, double& phase);
+  void FinishPatch(Patterns& patterns, PalettePhases& phases);
   void Resize(float width, float height);
-  void Draw(const Patterns& patterns, const Gesture& gesture, int phase, bool fullscreen);
+  void Draw(const Patterns& patterns, const Gesture& gesture, const PaletteColours& shown, bool fullscreen);
   bool Press(float x, float y, Patterns& patterns, Gesture& gesture, double now, SDL_Window* window);
   void PickDecayMark(float x, float y);
   void Move(float x, float y, Patterns& patterns);
@@ -97,7 +67,7 @@ class Controls : public InstrumentSettings {
   void DrawLinePanel(const LinePattern& line);
   void PressLinePanel(float x, float y, Patterns& patterns);
   void AdjustLineSlider(float x, int nudge, LinePattern& line);
-  void DrawPanel(const Patterns& patterns, int phase);
+  void DrawPanel(const Patterns& patterns, const PaletteColours& shown);
   void DrawLevelThumbnail(const Patterns& patterns, int level, SDL_FRect bounds);
   SDL_FPoint Origin(const MovingPoint& point) const;
   SDL_FPoint Tip(const MovingPoint& point) const;
@@ -116,6 +86,7 @@ class Controls : public InstrumentSettings {
   bool visible_ = true;
   Panel panel_ = Panel::Pattern;
   Drag drag_ = Drag::None;
+  int active_range_ = 0;
   bool gradient_armed_ = false;
   int colour_ = 1, channel_ = 0, range_anchor_ = 1;
   int line_slot_ = 0, line_slider_ = 0;

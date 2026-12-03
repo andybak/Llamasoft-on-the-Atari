@@ -13,10 +13,10 @@ using trip_native::Mark;
 using trip_native::Patterns;
 
 void DrawPatterns(SDL_Renderer* renderer, int width, int height, const std::vector<Mark>& marks,
-                  const trip_native::PaletteSettings& palette, int palette_offset, bool mirror) {
+                  const trip_native::PaletteColours& shown, bool mirror) {
   const float unit = std::min(width / 320.0f, height / 200.0f);
   for (const Mark& mark : marks) {
-    const SDL_Color colour = palette.At(mark.colour, palette_offset);
+    const SDL_Color colour = shown[mark.colour];
     SDL_SetRenderDrawColor(renderer, colour.r, colour.g, colour.b, 255);
     const SDL_FRect rect{mark.centre_x * width + (mark.dx - mark.width / 2) * unit,
                          mark.centre_y * height + (mark.dy - mark.height / 2) * unit, mark.width * unit,
@@ -38,7 +38,8 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
   Patterns patterns;
   std::vector<Mark> marks;
   constexpr double tick = trip_native::Gesture::tick;
-  double next_emit = 0, previous = SDL_GetTicksNS() / 1e9, palette_phase = 0;
+  double next_emit = 0, previous = SDL_GetTicksNS() / 1e9;
+  trip_native::PalettePhases phases{};
   SDL_FPoint last_pointer{};
   double pointer_time = previous;
   const bool vsync = SDL_SetRenderVSync(renderer, 1);
@@ -76,7 +77,7 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
     int window_w, window_h;
     if (!SDL_GetWindowSize(window, &window_w, &window_h)) return 1;
     controls.Resize(window_w, window_h);
-    controls.FinishPatch(patterns, palette_phase);
+    controls.FinishPatch(patterns, phases);
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
       const double when = std::clamp(event.common.timestamp / 1e9, previous, now);
@@ -170,12 +171,8 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
       advance(last_pointer.x * canvas.w, last_pointer.y * canvas.h, now);
     }
     gesture.Play(now, emit);
-    if (controls.cycle) {
-      palette_phase =
-          std::fmod(palette_phase + controls.direction * controls.palette.speed * (now - previous),
-                    controls.palette.Length());
-      if (palette_phase < 0) palette_phase += controls.palette.Length();
-    }
+    controls.palette.Advance(phases, controls.cycle ? now - previous : 0);
+    const auto shown = controls.palette.Displayed(phases);
     previous = now;
 
     int width, height;
@@ -186,9 +183,9 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
     const float sx = float(width) / std::max(1, window_w), sy = float(height) / std::max(1, window_h);
     const int canvas_w = int(std::round(canvas.w * sx)), canvas_h = int(std::round(canvas.h * sy));
     patterns.Sample(now, marks, canvas_w, canvas_h);
-    DrawPatterns(renderer, canvas_w, canvas_h, marks, controls.palette, int(palette_phase), controls.mirror);
+    DrawPatterns(renderer, canvas_w, canvas_h, marks, shown, controls.mirror);
     SDL_SetRenderScale(renderer, sx, sy);
-    controls.Draw(patterns, gesture, int(palette_phase), SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
+    controls.Draw(patterns, gesture, shown, SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
     SDL_SetRenderScale(renderer, 1, 1);
     if (!SDL_RenderPresent(renderer)) return 1;
     constexpr Uint64 fallback_period = SDL_NS_PER_SECOND / 120;

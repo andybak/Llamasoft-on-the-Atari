@@ -37,15 +37,20 @@ std::future<PatchSelection> ChoosePatchFile(SDL_Window* window, bool save, fs::p
   });
 }
 
-bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& patterns, double phase) {
+bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& patterns,
+               const PalettePhases& phases) {
   wchar_t temporary[MAX_PATH];
   if (!GetTempFileNameW(path.parent_path().c_str(), L"tat", 0, temporary)) return false;
   std::ofstream out{fs::path(temporary)};
   out.imbue(std::locale::classic());
-  out << std::setprecision(std::numeric_limits<double>::max_digits10) << "Trip-A-Tron 4\n"
+  out << std::setprecision(std::numeric_limits<double>::max_digits10) << "Trip-A-Tron 5\n"
       << static_cast<int>(ui.effect) << ' ' << ui.mirror << ' ' << ui.delay_ticks << '\n'
-      << ui.palette.first << ' ' << ui.palette.last << ' ' << ui.palette.speed << ' ' << ui.direction << ' '
-      << ui.cycle << ' ' << std::fmod(phase, ui.palette.Length()) << '\n';
+      << ui.cycle << '\n';
+  for (std::size_t i = 0; i < ui.palette.ranges.size(); ++i) {
+    const auto& range = ui.palette.ranges[i];
+    out << range.first << ' ' << range.last << ' ' << range.speed << ' ' << range.direction << ' '
+        << range.running << ' ' << range.Wrap(phases[i]) << '\n';
+  }
   for (auto c : ui.palette.colours) out << +c.r << ' ' << +c.g << ' ' << +c.b << '\n';
   out << patterns.expandor_lifetime << '\n';
   for (auto p : patterns.expandor)
@@ -64,25 +69,33 @@ bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& pattern
   return false;
 }
 
-bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, double& phase) {
+bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, PalettePhases& phases) {
   std::error_code ec;
   if (fs::file_size(path, ec) > 1024 * 1024 || ec) return false;
   std::ifstream file(path);
   file.imbue(std::locale::classic());
   std::string magic;
-  int version, delay, direction;
-  int effect;
-  bool mirror, cycle;
-  double new_phase;
+  int version, delay, effect;
+  bool mirror, cycle = true;
+  PalettePhases new_phases{};
   PaletteSettings palette;
-  if (!(file >> magic >> version) || magic != "Trip-A-Tron" || (version < 1 || version > 4) ||
-      !(file >> effect >> mirror >> delay >> palette.first >> palette.last >> palette.speed >> direction >>
-        cycle >> new_phase) ||
-      effect < 0 || effect > (version < 4 ? 1 : 2) || delay < 1 || delay > 12 || palette.first < 1 ||
-      palette.last > 15 || palette.first > palette.last || palette.speed < 1 || palette.speed > 24 ||
-      (direction != 1 && direction != -1) || !std::isfinite(new_phase) || new_phase < 0 ||
-      new_phase >= palette.Length())
+  if (!(file >> magic >> version >> effect >> mirror >> delay) || magic != "Trip-A-Tron" || version < 1 ||
+      version > 5 || effect < 0 || effect > (version < 4 ? 1 : 2) || delay < 1 || delay > 12)
     return false;
+  if (version >= 5 && !(file >> cycle)) return false;
+  const std::size_t range_count = version >= 5 ? palette.ranges.size() : 1;
+  for (std::size_t i = 0; i < range_count; ++i) {
+    auto& r = palette.ranges[i];
+    auto& phase = new_phases[i];
+    if (!(file >> r.first >> r.last >> r.speed >> r.direction >> r.running >> phase) || r.first < 1 ||
+        r.last > 15 || r.first > r.last || r.speed < 1 || r.speed > 24 ||
+        (r.direction != 1 && r.direction != -1) || !std::isfinite(phase) || phase < 0 || phase >= r.Length())
+      return false;
+    if (version < 5) {
+      cycle = r.running;
+      r.running = true;
+    }
+  }
   for (auto& c : palette.colours) {
     int r, g, b;
     if (!(file >> r >> g >> b) || r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) return false;
@@ -128,8 +141,8 @@ bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, double& p
   ui.mirror = mirror;
   ui.delay_ticks = delay;
   ui.cycle = cycle;
-  ui.direction = direction;
-  phase = new_phase;
+
+  phases = new_phases;
   ui.ResetHistory();
   return true;
 }

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <SDL3/SDL.h>
+#include "palette.h"
 #include <filesystem>
 #include <future>
 #include <string>
@@ -16,6 +16,7 @@ struct PatchSelection {
 
 std::future<PatchSelection> ChoosePatchFile(SDL_Window* window, bool save, std::filesystem::path initial);
 bool SavePatch(const std::filesystem::path& path, const Controls& controls, const Patterns& patterns,
-               double phase);
-bool LoadPatch(const std::filesystem::path& path, Controls& controls, Patterns& patterns, double& phase);
+               const PalettePhases& phases);
+bool LoadPatch(const std::filesystem::path& path, Controls& controls, Patterns& patterns,
+               PalettePhases& phases);
 }  // namespace trip_native
