@@ -184,7 +184,7 @@ int KmlMidi::Command(KmlOp op, KmlArgs& v) {
       p.Output();
       if (p.out)
         midiOutShortMsg(
-            p.out, (0x80 | ((a - 1) & 7)) | (((v[1] - 1) & 127) + 1) << 8 | (std::clamp(v[2], 0, 8) << 16));
+            p.out, (0x80 | ((a - 1) & 7)) | ((v[1] & 127) << 8) | (std::clamp(v[2], 0, 8) << 16));
       break;
     case WAKE_UP:
       p.Output();
@@ -214,7 +214,10 @@ void KmlMidi::Tick(KmlMachine& vm) {
     }
     int channel = e.status & 15, kind = e.status & 240;
     if (!p.synth) {
-      if (kind == 0x80 && channel == p.node && e.a >= 1 && e.a <= 128 && e.b <= 8) vm.Start(e.a - 1, e.b - 1);
+      if (kind == 0x80 && channel == p.node && e.b <= 8) {
+        // MIDI data bytes have seven bits. Zero carries KML program 128.
+        vm.Start((e.a + 127) & 127, e.b - 1);
+      }
       continue;
     }
     if (p.poly >= 0 && channel != p.poly) continue;

@@ -16,9 +16,14 @@ class KmlCanvas {
   void Clear();
   void Select(int page);
   void Display(int page);
+  void BeginEffects();
+  void EffectRect(float x, float y, float w, float h, int colour);
+  void EffectLine(float x, float y, float u, float v, int colour);
   void Snapshot(int destination, bool merge);
   void Slice(const KmlArgs& v);
-  void Picture(int source, bool foreground);
+  using Map = std::map<int, SDL_Point>;
+  void Morph(int source, int first, int count, const Map* start, const Map* end);
+  void Picture(int source, bool foreground, bool immediate = true);
   void Present(SDL_Renderer* renderer, const PaletteColours& colours);
   void Image(int page, std::span<const uint8_t> indices, bool merge);
   int logical() const { return logical_; }
@@ -28,6 +33,8 @@ class KmlCanvas {
   using Tile = std::array<uint8_t, 4096>;
   using Page = std::map<int, std::shared_ptr<Tile>>;
   std::map<int, Page> pages_;
+  Page effects_;  // Zero is transparent. Stored palette indices are biased by one.
+  void Flatten(Page& page) const;
   int width_ = 0, height_ = 0, logical_ = -1, display_ = -1, picture_ = -1;
   bool foreground_ = false, dirty_ = true;
   PaletteColours previous_{};
@@ -36,6 +43,7 @@ class KmlCanvas {
   static int Index(int x, int y) { return (y & 63) * 64 + (x & 63); }
   static uint8_t Pixel(const Page& page, int x, int y);
   void Span(Page& page, int y, int x1, int x2, uint8_t colour);
+  void CopyRow(const Page& src, Page& dst, int sx, int sy, int dx, int dy, int count);
   void Line(Page& page, double x1, double y1, double x2, double y2, uint8_t colour);
 };
 }  // namespace trip_native

@@ -49,14 +49,21 @@ bool KmlPlayer::LoadFile(const std::filesystem::path& path) {
 bool KmlPlayer::LoadMacro(const std::filesystem::path& dir, std::span<const uint8_t> bytes) {
   KmlMedia set;
   if (!set.ReadMacro(dir, bytes, machine.error)) return false;
-  auto data = ReadAtariAsset(dir, set.bank.empty() ? "empty.kml" : set.bank);
+  std::vector<uint8_t> data;
+  if (set.bank.empty()) {
+    if (!machine.bank.Encode(data, machine.error)) return false;
+  } else
+    data = ReadAtariAsset(dir, set.bank);
   if (data.empty()) {
     machine.error = "Missing KML bank in macro";
     return false;
   }
   auto title = std::filesystem::path(set.bank).stem().string();
   for (char& c : title) c = char(std::toupper(static_cast<unsigned char>(c)));
-  return Load(data, title.empty() ? "Empty" : title, dir, std::move(set));
+  if (!Load(data, title.empty() ? (name.empty() ? "Untitled" : name) : title, dir, std::move(set)))
+    return false;
+  if (!machine.bank.programs[126].empty()) machine.Start(126);
+  return true;
 }
 bool KmlPlayer::LoadExample(int index) {
   if (index < 0 || index >= std::size(examples)) return false;
@@ -96,6 +103,7 @@ bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const st
   machine.bank = std::move(bank);
   media_ = std::move(media);
   media_pending_ = true;
+  allocated_ = {};
   sequence_time_ = 0;
   sequence_event_ = 0;
   sequence_running_ = false;
@@ -115,6 +123,43 @@ bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const st
     for (int c = 0; c < 16; ++c)
       colour_channels_[i][c] =
           pal.size() == 19488 ? Colour(Word(pal, 19200 + 32 * i + 2 * c)) : palettes_[0][c];
+  for (int i = 0; i < 200; ++i)
+    for (int j = 0; j < 4; ++j) {
+      int pos = 6400 + 64 * i + 16 * j;
+      auto& cycle = cycles_[i][j];
+      cycle = pal.size() == 19488 ? Cycle{pal[pos] & 15, pal[pos + 1] & 15, int8_t(pal[pos + 2]),
+                                          std::max(1, int(pal[pos + 3]))}
+                                  : Cycle{};
+      if (pal.size() == 19488)
+        for (int k = 0; k < 3; ++k) {
+          int at = pos + 4 + 4 * k;
+          cycle.rgb[k] = {int8_t(pal[at]), int8_t(pal[at + 2]), pal[at + 3]};
+        }
+    }
+  routes_ = {};
+  clocks_ = {};
+  pointer_trail_.clear();
+  secondary_point_ = {160, 100};
+  routed_.fill(0x2323);
+  if (wav.size() == 2400) {
+    for (int i = 0; i < 16; ++i) {
+      int p = 2128 + 2 * i;
+      routes_[i] = {Word(wav, p), int16_t(Word(wav, p + 32)), Word(wav, p + 64) & 7, Word(wav, p + 96),
+                    int16_t(Word(wav, p + 128))};
+    }
+    for (int i = 0; i < 8; ++i) {
+      size_t p = Word(wav, 4 * i + 2) + 256;
+      if (p + 6 > wav.size()) continue;
+      auto& clock = clocks_[i];
+      auto flags = Word(wav, p);
+      clock.mode = (flags >> 6) & 3;
+      clock.period = clock.count = std::max(1, flags & 63);
+      clock.start = Word(wav, p + 2) & 255;
+      clock.end = Word(wav, p + 4) & 255;
+      clock.index = clock.start;
+      clock.gated = clock.mode >= 2;
+    }
+  }
   channel_on_ = {};
   current_palette_ = 0;
   locked_ = false;
@@ -128,7 +173,7 @@ bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const st
   fx_ = 0;
   sym_[0] = sym_[1] = 1;
   cursors_[0][0] = cursors_[0][1] = 1;
-  cursors_[1][0] = 0;
+  cursors_[1][0] = cursors_[1][1] = cursors_[1][2] = 0;
   maps_ = {};
   traces_ = {};
   ticks_ = 0;
@@ -198,6 +243,8 @@ void KmlPlayer::Stop() {
 }
 void KmlPlayer::Unload() {
   Stop();
+  machine.bank = {};
+  last_program_ = 0;
   name.clear();
   bindings.clear();
   canvas.Reset();
@@ -220,6 +267,7 @@ void KmlPlayer::Tick(Controls& ui, Patterns& patterns, double time, int x, int y
       ui.ResetHistory();
     }
     for (size_t i = 0; i < media_.frames.size(); ++i) {
+      allocated_[i] = true;
       canvas.Image(int(i), media_.frames[i].pixels, false);
       palettes_[i] = media_.frames[i].palette;
     }
@@ -235,6 +283,7 @@ void KmlPlayer::Tick(Controls& ui, Patterns& patterns, double time, int x, int y
     ++sequence_time_;
   }
   midi_.Tick(machine);
+  Oscillators(machine.system[0], machine.system[1]);
   machine.Tick(*this);
   if (macro_pending_) {
     macro_pending_ = false;
@@ -243,30 +292,64 @@ void KmlPlayer::Tick(Controls& ui, Patterns& patterns, double time, int x, int y
       if (!LoadMacro(asset_dir_, next)) machine.Stop();
     }
   }
+  for (auto& cycle : cycles_[current_palette_]) {
+    if (!cycle.speed || cycle.first > cycle.last) continue;
+    auto& colours = ui.palette.colours;
+    auto first = colours.begin() + cycle.first, last = colours.begin() + cycle.last + 1;
+    if (--cycle.count <= 0) {
+      cycle.count = std::max(1, 24 - std::abs(cycle.speed));
+      if (cycle.last > cycle.first) std::rotate(first, cycle.speed > 0 ? last - 1 : first + 1, last);
+    }
+    auto& colour = colours[cycle.speed > 0 ? cycle.first : cycle.last];
+    std::array<Uint8*, 3> rgb{&colour.r, &colour.g, &colour.b};
+    for (int k = 0; k < 3; ++k) {
+      auto& mod = cycle.rgb[k];
+      if (!mod.rate) continue;
+      if (mod.wave < 0 || mod.wave >= 8) {
+        *rgb[k] = 0;
+        continue;
+      }
+      auto& clock = clocks_[mod.wave];
+      int phase = mod.index + mod.rate;
+      if (phase > clock.end)
+        phase += clock.start - clock.end;
+      else if (phase <= clock.start)
+        phase += clock.end - clock.start;
+      mod.index = phase & 255;
+      *rgb[k] = ((waves_[mod.wave][mod.index] + 128) >> 5) * 255 / 7;
+    }
+    palettes_[current_palette_] = colours;
+  }
   Effects();
   ++ticks_;
 }
-void KmlPlayer::Plot(int x, int y, int colour) {
+template <class Draw>
+void KmlPlayer::Transform(int x, int y, Draw draw) const {
   auto copy = [](int x, int y, int i) {
     if (i & 4) {
       std::swap(x, y);
       x += 60;
       y -= 60;
     }
-    return SDL_Point{(i & 1) ? 319 - x : x, (i & 2) ? 199 - y : y};
+    return SDL_Point{((i ^ (i >> 1)) & 1) ? 319 - x : x, (i & 2) ? 199 - y : y};
   };
+  if (routed_[6] != 0x2323) x = x * routed_[6] / 319;
+  if (routed_[7] != 0x2323) y = y * routed_[7] / 199;
+  if (routed_[8] != 0x2323) x += routed_[8];
+  if (routed_[9] != 0x2323) y += routed_[9];
   for (int i = 0; i < 8; ++i)
     if (((fx_ & 1) ? sym_[0] : 1) & (1 << i)) {
       auto p = copy(x, y, i);
       if ((fx_ & 2) && p.x >= 0 && p.x < 320 && p.y >= 0 && p.y < 200) {
         auto it = maps_[map_].find(p.y * 320 + p.x);
         if (it != maps_[map_].end()) p = it->second;
+        if (p.x < 0 || p.y < 0) continue;
       }
       auto post = [&](int x, int y) {
         for (int j = 0; j < 8; ++j)
           if (((fx_ & 32) ? sym_[1] : 1) & (1 << j)) {
             auto q = copy(x, y, j);
-            canvas.Draw(PLOT, {q.x, q.y, colour});
+            draw(q);
           }
       };
       auto paint = [&](int x, int y) {
@@ -290,33 +373,144 @@ void KmlPlayer::Plot(int x, int y, int colour) {
         paint(p.x, p.y);
     }
 }
+void KmlPlayer::Plot(int x, int y, int colour) {
+  Transform(x, y, [&](SDL_Point p) { canvas.Draw(PLOT, {p.x, p.y, colour}); });
+}
+void KmlPlayer::Stroke(Patterns& patterns, Effect effect, float x, float y, double time, double delay) {
+  Patterns::Visit(patterns, effect, [&](auto& bank) { bank.SelectSlot(machine.system[21] - 1); });
+  float sx = secondary_point_.x / 319.f, sy = secondary_point_.y / 199.f;
+  if (cursors_[0][0])
+    patterns.Start(effect, x, y, time, delay, cursors_[1][0] ? sx : .5f, cursors_[1][0] ? sy : .5f);
+  if (cursors_[1][0] && (effect != Effect::Line || !cursors_[0][0]))
+    patterns.Start(effect, sx, sy, time, delay, x, y);
+}
+void KmlPlayer::DrawMarks(int w, int h, const std::vector<Mark>& marks) {
+  float unit = std::min(w / 320.f, h / 200.f);
+  for (const auto& m : marks) {
+    int x = int(std::round(319 * (m.centre_x + m.dx * unit / w))),
+        y = int(std::round(199 * (m.centre_y + m.dy * unit / h)));
+    Transform(x, y, [&](SDL_Point p) {
+      canvas.EffectRect(p.x * w / 320.f - m.width * unit / 2, p.y * h / 200.f - m.height * unit / 2,
+                        std::max(1.f, m.width * unit), std::max(1.f, m.height * unit), m.colour);
+    });
+  }
+}
+PaletteColours KmlPlayer::Displayed(const PaletteColours& palette) const {
+  int count = int(std::count(channel_on_.begin(), channel_on_.end(), true));
+  if (!count) return palette;
+  int phase = ticks_ % count;
+  for (int i = 0; i < 9; ++i)
+    if (channel_on_[i] && phase-- == 0) return colour_channels_[i];
+  return palette;
+}
+void KmlPlayer::Oscillators(int x, int y) {
+  for (int i = 0; i < 8; ++i) {
+    auto& c = clocks_[i];
+    if (c.gated || --c.count > 0) continue;
+    c.count = c.period;
+    if (c.mode == 1) {
+      if (c.index >= c.end)
+        c.direction = -1;
+      else if (c.index <= c.start)
+        c.direction = 1;
+      c.index = std::clamp(c.index + c.direction, 0, 255);
+    } else if (c.index >= c.end) {
+      c.index = c.start;
+      if (c.mode >= 2) {
+        c.gated = true;
+        c.value = 0;
+        continue;
+      }
+    } else
+      ++c.index;
+    c.value = waves_[i][c.index];
+  }
+  for (int i = 0; i < 16; ++i) {
+    const auto& r = routes_[i];
+    if (!r.base) {
+      routed_[i] = 0x2323;
+      continue;
+    }
+    int n = clocks_[r.wave].value, flags = r.logic >> 8, shift = r.logic & 15;
+    if (flags & 4)
+      n = -n;
+    else if (flags & 2)
+      n >>= shift;
+    else if (flags & 1)
+      n = (unsigned(n) << shift) & 255;
+    if (r.scale) n = ((n + 128) * r.scale >> 8) - (r.scale >> 1);
+    routed_[i] = ((r.base & 1) ? x : (r.base & 2) ? y : r.constant) + n;
+  }
+  auto value = [&](int i, int fallback) { return routed_[i] == 0x2323 ? fallback : routed_[i]; };
+  machine.system[0] = ((value(0, x) + value(2, 0)) % 320 + 320) % 320;
+  machine.system[1] = ((value(1, y) + value(3, 0)) % 200 + 200) % 200;
+  pointer_trail_.push_back({machine.system[0], machine.system[1]});
+  while (pointer_trail_.size() > size_t(media_.globals[global_].trailback + 1)) pointer_trail_.pop_front();
+  secondary_point_ = cursors_[1][2] ? pointer_trail_.front() : SDL_Point{value(4, 160), value(5, 100)};
+  if (routed_[10] != 0x2323) canvas.Display(routed_[10]);
+  if (routed_[11] != 0x2323) machine.system[21] = 1 + (routed_[11] & 63);
+}
 void KmlPlayer::AddStar() {
-  if (stars_.size() >= 1024) stars_.pop_front();
+  if (stars_.size() >= 64) return;
   auto& s = machine.system;
-  auto coord = [&](int pos, int range) { return pos == -1 ? int(random_() % range) - range / 2 : pos; };
-  stars_.push_back(
-      {coord(s[14], 640), coord(s[15], 400), s[16] == -1 ? int(random_() % 2000) : s[16], 0, {}});
+  auto randomByte = [&]() { return int(random_() & 255); };
+  int x = s[14] == -1 ? randomByte() + randomByte() : s[14], y = s[15] == -1 ? randomByte() : s[15];
+  int z = s[16] < 0 ? randomByte() * 8 : s[16];
+  Star star{x,
+            y,
+            z,
+            0,
+            1 + (s[22] & 7),
+            1 + (s[23] & 7),
+            s[10] & 15,
+            s[10] & 15,
+            s[11] & 15,
+            std::max(1, int(s[13])),
+            s[9] & 7};
+  star.bounce = s[12] != 0;
+  stars_.push_back(std::move(star));
 }
 void KmlPlayer::Effects() {
   auto& s = machine.system;
   if (starfield_ && ticks_ % std::max(1, int(s[18])) == 0) AddStar();
-  s[17] = int16_t((s[17] + s[6]) & 255);
-  double sn = std::sin(s[17] * std::numbers::pi / 128), cs = std::cos(s[17] * std::numbers::pi / 128);
+  auto rotate = [](int& x, int& y, int cx, int cy, int angle) {
+    if (!(angle & 255)) return;
+    double theta = (angle & 255) * std::numbers::pi / 128;
+    int sn = int(std::sin(theta) * 16384), cs = int(std::cos(theta) * 16384), dx = x - cx, dy = y - cy;
+    x = cx + ((dx * cs) >> 14) - ((dy * sn) >> 14);
+    y = cy + ((dy * cs) >> 14) + ((dx * sn) >> 14);
+  };
   for (auto it = stars_.begin(); it != stars_.end();) {
     auto& star = *it;
-    star.x += s[3];
-    star.y += s[4];
-    star.z += s[5];
-    double depth = s[20], z = depth - star.z;
-    int dx = star.x - s[7], dy = star.y - s[8];
-    int x = 160 + int((s[7] + dx * cs - dy * sn) * (z ? depth / z : 0)),
-        y = 100 + int((s[8] + dx * sn + dy * cs) * (z ? depth / z : 0));
-    if (++star.age > 4096 || star.z < std::min(0, int(s[20])) || star.z > std::max(2000, int(s[19]))) {
-      it = stars_.erase(it);
-      continue;
+    if (star.expired) {
+      if (!star.trail.empty()) star.trail.pop_front();
+      if (star.trail.empty()) {
+        it = stars_.erase(it);
+        continue;
+      }
+    } else {
+      int x = star.x, y = star.y, z = star.z;
+      rotate(x, y, s[7], s[8], star.angle + s[17]);
+      rotate(x, z, s[7], s[50], s[51]);
+      rotate(z, y, s[50], s[8], s[52]);
+      int denom = s[20] - z;
+      if (denom) {
+        x += int(int64_t(x - 160) * z / denom);
+        y += int(int64_t(y - 100) * z / denom);
+      }
+      star.expired = !denom || x < 0 || x > 319 || y < 0 || y > 199;
+      if (!star.expired) star.trail.push_back({x, y});
+      while (star.trail.size() > size_t(1 + star.trailLength)) star.trail.pop_front();
+      star.x = int16_t(star.x + s[3]);
+      star.y = int16_t(star.y + s[4]);
+      star.z = int16_t(star.z + s[5]);
+      star.angle = (star.angle + s[6]) & 255;
+      star.expired |= star.z < 0 || star.z > s[19];
+      int range = std::abs(star.high - star.low) + 1, phase = (++star.age) / star.rate;
+      int step = star.bounce && range > 1 ? range - 1 - std::abs(phase % (2 * range - 2) - (range - 1))
+                                          : phase % range;
+      star.colour = star.low + (star.high >= star.low ? step : -step);
     }
-    star.trail.push_back({x, y});
-    while (star.trail.size() > size_t(1 + std::clamp<int>(s[9], 0, 7))) star.trail.pop_front();
     ++it;
   }
   for (auto& t : traces_)
@@ -336,34 +530,39 @@ void KmlPlayer::Effects() {
       t.colour = values[9] & 15;
     }
 }
-void KmlPlayer::DrawEffects(SDL_Renderer* r, int w, int h, const PaletteColours& pal) {
-  auto draw = [&](const std::deque<SDL_Point>& points, int colour, bool lines, int mask) {
-    auto c = pal[colour & 15];
-    SDL_SetRenderDrawColor(r, c.r, c.g, c.b, 255);
-    for (int j = 0; j < 8; ++j)
-      if (mask & (1 << j)) {
-        SDL_FPoint last{};
-        bool first = true;
-        for (auto p : points) {
-          auto q = SymmetryCopy({p.x * w / 320.f, p.y * h / 200.f, 1, 1}, float(w), float(h), j);
-          if (lines && !first)
-            SDL_RenderLine(r, last.x, last.y, q.x, q.y);
-          else
-            SDL_RenderPoint(r, q.x, q.y);
-          last = {q.x, q.y};
-          first = false;
-        }
-      }
-  };
+void KmlPlayer::DrawEffects(int w, int h) {
   for (const auto& t : traces_)
-    if (t.on) draw(t.points, t.colour, t.laser, (fx_ & (1 | 32)) ? sym_[fx_ & 32 ? 1 : 0] : 1);
-  auto& s = machine.system;
-  int low = std::min(s[10], s[11]), range = std::abs(int(s[10]) - s[11]) + 1;
-  for (const auto& star : stars_) {
-    int phase = star.age / std::max(1, int(s[13]));
-    int colour =
-        s[12] && range > 1 ? range - 1 - std::abs(phase % (2 * range - 2) - (range - 1)) : phase % range;
-    draw(star.trail, low + colour, true, 1);
+    if (t.on) {
+      std::array<SDL_Point, 8> previous{};
+      bool first = true;
+      for (auto pt : t.points) {
+        if (t.laser) {
+          int mask = (fx_ & 1) ? sym_[0] : 1;
+          for (int i = 0; i < 8; ++i)
+            if (mask & (1 << i)) {
+              auto q = SymmetryCopy({float(pt.x), float(pt.y), 1, 1}, 320, 200,
+                                    (i & ~3) | ((i ^ (i >> 1)) & 1) | (i & 2));
+              SDL_Point p{int(q.x * w / 320.f), int(q.y * h / 200.f)};
+              if (!first) canvas.EffectLine(previous[i].x, previous[i].y, p.x, p.y, t.colour);
+              previous[i] = p;
+            }
+        } else
+          Transform(pt.x, pt.y, [&](SDL_Point p) {
+            canvas.EffectRect(p.x * w / 320.f, p.y * h / 200.f, 1, 1, t.colour);
+          });
+        first = false;
+      }
+    }
+  for (const auto& star : stars_)
+    for (auto pt : star.trail)
+      Transform(pt.x, pt.y, [&](SDL_Point p) {
+        canvas.EffectRect(p.x * w / 320.f, p.y * h / 200.f, std::max(1.f, star.width * w / 320.f),
+                          std::max(1.f, star.height * h / 200.f), star.colour);
+      });
+  if (cursors_[1][0] && cursors_[1][1]) {
+    float x = secondary_point_.x * w / 320.f, y = secondary_point_.y * h / 200.f;
+    canvas.EffectLine(x - 4, y, x + 4, y, 15);
+    canvas.EffectLine(x, y - 4, x, y + 4, 15);
   }
 }
 int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
@@ -407,8 +606,7 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
       if (a >= 0 && a <= 2) ui_->effect = a == 0 ? Effect::Decay : a == 1 ? Effect::Line : Effect::Expandor;
       break;
     case PATTERN: {
-      Patterns::Visit(*patterns_, ui_->effect, [&](auto& bank) { bank.SelectSlot(sys[21] - 1); });
-      patterns_->Start(ui_->effect, a / 319.f, b / 199.f, now_, ui_->delay_ticks * .02);
+      Stroke(*patterns_, ui_->effect, a / 319.f, b / 199.f, now_, ui_->delay_ticks * .02);
       break;
     }
     case CURSOR:
@@ -416,7 +614,9 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
         for (int i = 0; i < 3; ++i) cursors_[a - 1][i] = v[i + 1] & 1;
       break;
     case SECONDARY:
-      for (int i = 0; i < 3; ++i) secondary_[i] = v[i] & 1;
+      cursors_[1][0] = a & 1;
+      cursors_[1][1] = !(b & 1);
+      cursors_[1][2] = c & 1;
       break;
     case FXENABLE:
       fx_ = a & 63;
@@ -487,9 +687,7 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
       waves_[(a - 1) & 7][b & 255] = int8_t(c);
       break;
     case GATE:
-      for (auto& t : traces_)
-        for (auto& o : t.osc)
-          if (o.wave == a) o.phase = 0;
+      clocks_[(a - 1) & 7].gated = false;
       break;
     case LOCK:
       locked_ = true;
@@ -534,21 +732,34 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
       if (a >= 1 && a <= 9) channel_on_[a - 1] = b != 0;
       break;
     case DISPLAY_FRAME:
-      canvas.Display(a);
+      canvas.Display(a < 0 ? canvas.logical() : a);
       if (!locked_ && a >= 0 && a < 200) {
         current_palette_ = a;
         pal = palettes_[a];
       }
       break;
     case LOGICAL_SCREEN:
+      if (a >= 0 && a < 200) {
+        if (!allocated_[a]) {
+          palettes_[a] = pal;
+          cycles_[a] = cycles_[current_palette_];
+          allocated_[a] = true;
+        }
+        current_palette_ = a;
+        pal = palettes_[a];
+      }
       canvas.Select(a);
+      canvas.Display(a);
       break;
     case SNAPSHOT:
       canvas.Snapshot(a, b != 0);
-      if (a >= 0 && a < 200) palettes_[a] = pal;
+      if (a >= 0 && a < 200) {
+        palettes_[a] = pal;
+        allocated_[a] = true;
+      }
       break;
     case PICTURE:
-      canvas.Picture(a, b != 0);
+      canvas.Picture(a, b != 0, c != 0);
       break;
     case SLICE:
       canvas.Slice(v);
@@ -562,41 +773,24 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
     case MSET:
       if (a >= 0 && a < 320 && b >= 0 && b < 200) maps_[map_][b * 320 + a] = {c, v[3]};
       break;
-    case MORPH: {
-      if (a < 0 || a > 16 || b < 0 || b > 16 || c < 0 || c >= 256 || v[3] < 0 || v[3] >= 256) break;
-      int old = canvas.logical();
-      canvas.Select(c);
-      std::vector<uint8_t> source(64000), image(64000);
-      for (int i = 0; i < 64000; ++i) source[i] = canvas.Peek(i % 320, i / 320);
-      canvas.Select(old);
-      int n = std::min(v[4], 256 - v[3]);
-      auto mapped = [&](int id, int i) {
-        if (id) {
-          auto it = maps_[id - 1].find(i);
-          if (it != maps_[id - 1].end()) return it->second;
+    case MORPH:
+      if (a >= 0 && a <= 16 && b >= 0 && b <= 16) {
+        canvas.Morph(c, v[3], v[4], a ? &maps_[a - 1] : nullptr, b ? &maps_[b - 1] : nullptr);
+        for (int i = std::max(0, v[3]); i < std::min(200, v[3] + v[4]); ++i) {
+          allocated_[i] = true;
+          if (c >= 0 && c < 200) palettes_[i] = palettes_[c];
         }
-        return SDL_Point{i % 320, i / 320};
-      };
-      for (int frame = 0; frame < n; ++frame) {
-        std::fill(image.begin(), image.end(), 0);
-        for (int i = 0; i < 64000; ++i) {
-          auto from = mapped(a, i), to = mapped(b, i);
-          int x = from.x + (to.x - from.x) * frame / std::max(1, n - 1),
-              y = from.y + (to.y - from.y) * frame / std::max(1, n - 1);
-          if (x >= 0 && x < 320 && y >= 0 && y < 200) image[y * 320 + x] = source[i];
-        }
-        canvas.Image(v[3] + frame, image, false);
       }
       break;
-    }
     case SMART_BOMB_VSEQ:
+      allocated_ = {};
       media_.stash.clear();
       media_.sequence.clear();
       sequence_running_ = false;
       maps_ = {};
       canvas.Display(-1);
       canvas.Select(-1);
-      canvas.Picture(-1, false);
+      canvas.Picture(-1, false, false);
       break;
     case MACRO_LOAD:
       macro_pending_ = true;
@@ -605,7 +799,10 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
       KmlPicture pic;
       if (media_.Unpack(a, pic)) {
         canvas.Image(b, pic.pixels, c != 0);
-        if (b >= 0 && b < 200) palettes_[b] = pic.palette;
+        if (b >= 0 && b < 200) {
+          palettes_[b] = pic.palette;
+          allocated_[b] = true;
+        }
       }
       break;
     }

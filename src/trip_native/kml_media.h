@@ -15,7 +15,7 @@ struct KmlSequenceEvent {
   int program, channel, force;
 };
 struct KmlGlobal {
-  int paint = 1, rest = 0;
+  int paint = 1, rest = 0, trailback = 64;
   std::vector<SDL_Rect> windows{{10, 10, 140, 80}, {170, 10, 140, 80}, {10, 110, 300, 80}};
 };
 struct KmlMedia {

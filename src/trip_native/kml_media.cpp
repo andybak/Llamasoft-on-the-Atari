@@ -93,19 +93,35 @@ bool KmlMedia::ReadMacro(const std::filesystem::path& dir, Bytes records, std::s
           parsed.next = member;
           continue;
       }
+      if (type <= 2) {
+        auto star = member.find('*');
+        for (int frame = 0; frame < 100; ++frame) {
+          std::string file = member;
+          if (star != std::string::npos)
+            file.replace(star, 1, std::string(1, char('0' + frame / 10)) + char('0' + frame % 10));
+          auto bytes = ReadAtariAsset(dir, file);
+          if (bytes.empty() && frame > 0) break;
+          KmlPicture pic;
+          bool ok = false;
+          if (type == 0 && bytes.size() >= 32128 && Word(bytes, 2) == 0) ok = Picture(bytes, 4, 128, 0, pic);
+          if (type == 1 && bytes.size() >= 32034 && Word(bytes, 0) == 0) ok = Picture(bytes, 2, 34, 0, pic);
+          if (type == 2 && bytes.size() >= 36) {
+            auto magic = Long(bytes, 0);
+            if (magic == 0x77387d0e || magic == 0x2112baaa)
+              ok = Picture(bytes, 4, 36, magic == 0x77387d0e, pic);
+          }
+          if (!ok || parsed.frames.size() >= 200) {
+            error = "Could not load VSEQ picture " + file;
+            return false;
+          }
+          parsed.frames.push_back(std::move(pic));
+          if (star == std::string::npos) break;
+        }
+        continue;
+      }
       auto bytes = ReadAtariAsset(dir, member);
       bool ok = false;
-      if (type <= 2) {
-        KmlPicture picture;
-        if (type == 0 && bytes.size() >= 32128) ok = Picture(bytes, 4, 128, 0, picture);
-        if (type == 1 && bytes.size() >= 32034 && Word(bytes, 0) == 0) ok = Picture(bytes, 2, 34, 0, picture);
-        if (type == 2 && bytes.size() >= 36) {
-          auto magic = Long(bytes, 0);
-          if (magic == 0x77387d0e || magic == 0x2112baaa)
-            ok = Picture(bytes, 4, 36, magic == 0x77387d0e, picture);
-        }
-        if (ok) parsed.frames.push_back(std::move(picture));
-      } else if (type == 4 && bytes.size() == 256000) {
+      if (type == 4 && bytes.size() == 256000) {
         auto& map = parsed.maps.emplace_back();
         for (int p = 0; p < 64000; ++p) {
           int x = int16_t(Word(bytes, 2 * p)), y = int16_t(Word(bytes, 128000 + 2 * p));
@@ -135,6 +151,7 @@ bool KmlMedia::ReadMacro(const std::filesystem::path& dir, Bytes records, std::s
         for (int bank = 0; bank < 16; ++bank) {
           size_t base = bank * 160;
           auto& g = parsed.globals[bank];
+          g.trailback = std::clamp<int>(Word(bytes, base + 2), 0, 511);
           g.paint = Word(bytes, base + 8);
           g.rest = Word(bytes, base + 10);
           g.windows.clear();

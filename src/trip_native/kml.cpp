@@ -197,9 +197,9 @@ void KmlMachine::Tick(KmlHost& host) {
           out = 4;
           break;
         case SPIN: {
-          double s = std::sin(angle(v[4])), c = std::cos(angle(v[4]));
-          v[5] = v[2] + int((a - v[2]) * c - (b - v[3]) * s);
-          v[6] = v[3] + int((a - v[2]) * s + (b - v[3]) * c);
+          int s = int(std::sin(angle(v[4])) * 16384), c = int(std::cos(angle(v[4])) * 16384);
+          v[5] = v[2] + (((a - v[2]) * c) >> 14) - (((b - v[3]) * s) >> 14);
+          v[6] = v[3] + (((a - v[2]) * s) >> 14) + (((b - v[3]) * c) >> 14);
           out = 96;
           break;
         }
@@ -238,8 +238,8 @@ void KmlMachine::Tick(KmlHost& host) {
         case IFGREATER_THAN:
         case IFPOSITIVE:
         case IFMINUS:
-          if (!((op == IFEQUAL && a == b) || (op == IFNOT_EQUAL && a != b) || (op == IFLESS_THAN && b < a) ||
-                (op == IFGREATER_THAN && b > a) || (op == IFPOSITIVE && a >= 0) || (op == IFMINUS && a < 0)))
+          if (!((op == IFEQUAL && a == b) || (op == IFNOT_EQUAL && a != b) || (op == IFLESS_THAN && b <= a) ||
+                (op == IFGREATER_THAN && b >= a) || (op == IFPOSITIVE && a >= 0) || (op == IFMINUS && a < 0)))
             t.pc.line = ins.skip;
           break;
         case ELSE:
@@ -306,7 +306,7 @@ bool ParseArg(std::string_view text, uint16_t& out) {
     return true;
   }
   for (size_t i = 0; i < std::size(sysNames); ++i)
-    if (text == sysNames[i]) {
+    if (text == sysNames[i] || (text.size() >= 3 && sysNames[i].starts_with(text))) {
       out = uint16_t(0x8000 + i);
       return true;
     }

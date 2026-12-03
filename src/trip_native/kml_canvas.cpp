@@ -60,12 +60,14 @@ void KmlCanvas::Line(Page& page, double x, double y, double u, double v, uint8_t
 }
 void KmlCanvas::Reset() {
   pages_.clear();
+  effects_.clear();
   logical_ = display_ = picture_ = -1;
   dirty_ = true;
 }
 void KmlCanvas::Resize(int w, int h) {
   if (w <= 0 || h <= 0 || (w == width_ && h == height_)) return;
   int oldW = width_, oldH = height_;
+  BeginEffects();
   auto old = std::move(pages_);
   pages_.clear();
   width_ = w;
@@ -87,8 +89,39 @@ void KmlCanvas::Resize(int w, int h) {
   texture_.reset();
   dirty_ = true;
 }
+void KmlCanvas::Flatten(Page& dst) const {
+  for (const auto& [key, overlay] : effects_) {
+    auto& tile = dst[key];
+    if (!tile)
+      tile = std::make_shared<Tile>();
+    else if (tile.use_count() > 1)
+      tile = std::make_shared<Tile>(*tile);
+    for (size_t i = 0; i < tile->size(); ++i)
+      if ((*overlay)[i]) (*tile)[i] = (*overlay)[i] - 1;
+  }
+}
+void KmlCanvas::BeginEffects() {
+  if (!effects_.empty()) {
+    effects_.clear();
+    dirty_ = true;
+  }
+}
+void KmlCanvas::EffectRect(float x, float y, float w, float h, int colour) {
+  if (x + w <= 0 || y + h <= 0 || x >= width_ || y >= height_) return;
+  int left = int(std::floor(x)), right = int(std::ceil(x + w)) - 1;
+  for (int row = std::max(0, int(std::floor(y))); row < std::min(height_, int(std::ceil(y + h))); ++row)
+    Span(effects_, row, left, right, 1 + (colour & 15));
+  dirty_ = true;
+}
+void KmlCanvas::EffectLine(float x, float y, float u, float v, int colour) {
+  Line(effects_, x, y, u, v, 1 + (colour & 15));
+  dirty_ = true;
+}
 void KmlCanvas::Select(int page) {
-  if (page >= -1 && page < 256) logical_ = page;
+  if (page < -1 || page >= 256 || page == logical_) return;
+  Flatten(pages_[logical_]);
+  BeginEffects();
+  logical_ = page;
 }
 void KmlCanvas::Display(int page) {
   if (page >= -1 && page < 256) {
@@ -96,22 +129,30 @@ void KmlCanvas::Display(int page) {
     dirty_ = true;
   }
 }
-void KmlCanvas::Picture(int source, bool foreground) {
+void KmlCanvas::Picture(int source, bool foreground, bool immediate) {
   if (source >= -1 && source < 256) {
+    if (immediate) {
+      if (source < 0)
+        pages_[-1].clear();
+      else
+        pages_[-1] = pages_[source];
+    }
     picture_ = source;
     foreground_ = foreground;
     dirty_ = true;
   }
 }
 void KmlCanvas::Clear() {
+  BeginEffects();
   pages_[logical_].clear();
   dirty_ = true;
 }
 int KmlCanvas::Peek(int x, int y) const {
+  if (x < 0 || y < 0 || x >= 320 || y >= 200 || !width_) return 0;
+  int px = int(std::round(x * (width_ - 1) / 319.0)), py = int(std::round(y * (height_ - 1) / 199.0));
+  if (auto c = Pixel(effects_, px, py)) return c - 1;
   auto it = pages_.find(logical_);
-  if (it == pages_.end() || x < 0 || y < 0 || x >= 320 || y >= 200) return 0;
-  return Pixel(it->second, int(std::round(x * (width_ - 1) / 319.0)),
-               int(std::round(y * (height_ - 1) / 199.0)));
+  return it == pages_.end() ? 0 : Pixel(it->second, px, py);
 }
 void KmlCanvas::Draw(KmlOp op, const KmlArgs& a) {
   if (!width_) return;
@@ -122,6 +163,10 @@ void KmlCanvas::Draw(KmlOp op, const KmlArgs& a) {
   int u = int(std::round(sx * a[2])), v = int(std::round(sy * a[3]));
   uint8_t c = a[op == PLOT ? 2 : op == TRIANGLE ? 6 : 4] & 15;
   if (op == PLOT) {
+    if (logical_ == -1 && picture_ >= 0 && x >= 0 && y >= 0 && x < width_ && y < height_) {
+      auto back = Pixel(pages_[picture_], x, y);
+      if (back && (foreground_ || !c)) c = back;
+    }
     Span(page, y, x, x, c);
     return;
   }
@@ -166,7 +211,8 @@ void KmlCanvas::Draw(KmlOp op, const KmlArgs& a) {
 void KmlCanvas::Snapshot(int destination, bool merge) {
   if (destination < 0 || destination >= 256) return;
   auto& dst = pages_[destination];
-  const auto& src = pages_[-1];
+  auto src = pages_[logical_];
+  Flatten(src);
   if (!merge)
     dst = src;
   else
@@ -182,24 +228,78 @@ void KmlCanvas::Snapshot(int destination, bool merge) {
     }
   dirty_ = true;
 }
+void KmlCanvas::CopyRow(const Page& src, Page& dst, int sx, int sy, int dx, int dy, int count) {
+  while (count > 0) {
+    int n = std::min({count, 64 - (sx & 63), 64 - (dx & 63)});
+    auto source = src.find(Key(sx, sy));
+    auto target = dst.find(Key(dx, dy));
+    if (source != src.end() || target != dst.end()) {
+      auto& tile = dst[Key(dx, dy)];
+      if (!tile)
+        tile = std::make_shared<Tile>();
+      else if (tile.use_count() > 1)
+        tile = std::make_shared<Tile>(*tile);
+      auto output = tile->begin() + Index(dx, dy);
+      if (source == src.end())
+        std::fill_n(output, n, 0);
+      else
+        std::copy_n(source->second->begin() + Index(sx, sy), n, output);
+    }
+    count -= n;
+    sx += n;
+    dx += n;
+  }
+}
+void KmlCanvas::Morph(int source, int first, int count, const Map* start, const Map* end) {
+  if (!width_ || source < 0 || source >= 256 || first < 0 || first >= 256) return;
+  Page image = pages_[source];
+  if (source == logical_) Flatten(image);
+  auto position = [](const Map* map, int i) {
+    if (map) {
+      auto it = map->find(i);
+      if (it != map->end()) return it->second;
+    }
+    return SDL_Point{i % 320, i / 320};
+  };
+  count = std::min(count, 256 - first);
+  for (int frame = 0; frame < count; ++frame) {
+    auto& dst = pages_[first + frame];
+    dst.clear();
+    if (image.empty()) continue;
+    if (!start && !end) {
+      dst = image;
+      continue;
+    }
+    for (int i = 0; i < 64000; ++i) {
+      auto a = position(start, i), b = position(end, i);
+      int x = a.x + (b.x - a.x) * frame / std::max(1, count - 1),
+          y = a.y + (b.y - a.y) * frame / std::max(1, count - 1);
+      if (x < 0 || x >= 320 || y < 0 || y >= 200) continue;
+      int sx = (i % 320) * width_ / 320, sy = (i / 320) * height_ / 200, dx = x * width_ / 320,
+          dy = y * height_ / 200;
+      int w = std::min((i % 320 + 1) * width_ / 320 - sx, width_ - dx),
+          h = std::min((i / 320 + 1) * height_ / 200 - sy, height_ - dy);
+      for (int row = 0; row < h; ++row) CopyRow(image, dst, sx, sy + row, dx, dy + row, w);
+    }
+  }
+  dirty_ = true;
+}
 void KmlCanvas::Slice(const KmlArgs& a) {
   if (a[0] < -1 || a[0] >= 256 || a[2] < -1 || a[2] >= 256 || a[4] <= 0 || !height_) return;
   int y0 = std::max(0, int(std::ceil(a[1] * height_ / 200.))),
       end = std::min(height_, int(std::ceil((a[1] + a[4]) * height_ / 200.)));
-  auto sources = pages_;  // Preserve source pixels when source and destination overlap.
+  auto sources = pages_;
+  Flatten(sources[logical_]);  // Preserve source pixels when source and destination overlap.
   auto& dst = pages_[a[0]];
   for (int y = y0; y < end; ++y) {
     int off = y + int(std::round((a[3] - a[1]) * height_ / 200.));
     if (off < 0) continue;
     auto it = sources.find(a[2] + off / height_);
     int sy = off % height_;
-    for (int x = 0; x < width_;) {
-      uint8_t c = it == sources.end() ? 0 : Pixel(it->second, x, sy);
-      int n = x + 1;
-      while (n < width_ && (it == sources.end() || Pixel(it->second, n, sy) == c)) ++n;
-      Span(dst, y, x, n - 1, c);
-      x = n;
-    }
+    if (it != sources.end())
+      CopyRow(it->second, dst, 0, sy, 0, y, width_);
+    else
+      Span(dst, y, 0, width_ - 1, 0);
   }
   dirty_ = true;
 }
@@ -232,26 +332,22 @@ void KmlCanvas::Present(SDL_Renderer* r, const PaletteColours& pal) {
     int pitch = 0;
     if (!SDL_LockTexture(texture_.get(), nullptr, &ptr, &pitch)) return;
     auto& page = pages_[display_];
-    auto picture = display_ == -1 && picture_ >= 0 ? &pages_[picture_] : nullptr;
     for (int y = 0; y < height_; ++y) {
       auto row = reinterpret_cast<SDL_Color*>(static_cast<uint8_t*>(ptr) + size_t(y) * pitch);
       for (int x = 0; x < width_; x += 64) {
-        auto it = page.find(Key(x, y));
-        const uint8_t* line = it == page.end() ? nullptr : it->second->data() + Index(x, y);
-        const uint8_t* back = nullptr;
-        if (picture) {
-          auto im = picture->find(Key(x, y));
-          if (im != picture->end()) back = im->second->data() + Index(x, y);
+        int key = Key(x, y), n = std::min(64, width_ - x), offset = Index(x, y);
+        auto base = page.find(key);
+        const uint8_t* line = base == page.end() ? nullptr : base->second->data() + offset;
+        auto overlay = display_ == logical_ ? effects_.find(key) : effects_.end();
+        if (overlay == effects_.end()) {
+          if (!line)
+            std::fill_n(row + x, n, pal[0]);
+          else
+            for (int i = 0; i < n; ++i) row[x + i] = pal[line[i]];
+        } else {
+          const auto* animated = overlay->second->data() + offset;
+          for (int i = 0; i < n; ++i) row[x + i] = pal[animated[i] ? animated[i] - 1 : line ? line[i] : 0];
         }
-        int n = std::min(64, width_ - x);
-        if (!line && !back)
-          std::fill_n(row + x, n, pal[0]);
-        else
-          for (int i = 0; i < n; ++i) {
-            int c = line ? line[i] : 0;
-            if (back && (!c || (foreground_ && back[i]))) c = back[i];
-            row[x + i] = pal[c];
-          }
       }
     }
     SDL_UnlockTexture(texture_.get());

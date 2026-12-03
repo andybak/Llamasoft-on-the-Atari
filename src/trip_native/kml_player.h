@@ -32,8 +32,11 @@ class KmlPlayer final : public KmlHost {
   void Stop();
   void Unload();
   void Tick(Controls& ui, Patterns& patterns, double time, int x, int y, int buttons);
-  void DrawEffects(SDL_Renderer* renderer, int w, int h, const PaletteColours& palette);
-  bool CursorEnabled() const { return name.empty() || cursors_[0][0]; }
+  void DrawEffects(int w, int h);
+  bool CursorVisible() const { return cursors_[0][0] && cursors_[0][1]; }
+  void Stroke(Patterns& patterns, Effect effect, float x, float y, double time, double delay);
+  void DrawMarks(int width, int height, const std::vector<Mark>& marks);
+  PaletteColours Displayed(const PaletteColours& palette) const;
   int Command(KmlOp op, KmlArgs& args, int channel) override;
 
  private:
@@ -43,6 +46,29 @@ class KmlPlayer final : public KmlHost {
   int last_program_ = 0;
   void RefreshBindings();
   void Plot(int x, int y, int colour);
+  template <class Draw>
+  void Transform(int x, int y, Draw draw) const;
+  void Oscillators(int x, int y);
+  struct WaveClock {
+    int mode = 0, period = 1, count = 1, start = 0, end = 255, index = 0, direction = 1, value = 0;
+    bool gated = false;
+  };
+  std::array<WaveClock, 8> clocks_{};
+  struct Route {
+    int base = 0, constant = 0, wave = 0, logic = 0, scale = 0;
+  };
+  std::array<Route, 16> routes_{};
+  std::array<int, 16> routed_{};
+  std::deque<SDL_Point> pointer_trail_;
+  SDL_Point secondary_point_{160, 100};
+  struct ColourWave {
+    int rate = 0, wave = -1, index = 0;
+  };
+  struct Cycle {
+    int first = 0, last = 0, speed = 0, count = 1;
+    std::array<ColourWave, 3> rgb{};
+  };
+  std::array<std::array<Cycle, 4>, 200> cycles_{};
   struct Osc {
     int wave = -1, phase = 0, speed = 0, amplitude = 0;
   };
@@ -53,7 +79,8 @@ class KmlPlayer final : public KmlHost {
     int colour = 15;
   };
   struct Star {
-    int x, y, z, age;
+    int x, y, z, angle, width, height, colour, low, high, rate, trailLength, age = 0;
+    bool bounce = false, expired = false;
     std::deque<SDL_Point> trail;
   };
   void AddStar();
@@ -73,10 +100,11 @@ class KmlPlayer final : public KmlHost {
   std::array<bool, 9> channel_on_{};
   int current_palette_ = 0, sym_[2]{1, 1}, fx_ = 0, cube_ = 7;
   int cursors_[2][3]{{1, 1, 0}, {0, 0, 0}};
-  int secondary_[3]{};
+
   int global_ = 0, map_ = 0;
   std::array<std::map<int, SDL_Point>, 16> maps_;
   std::array<int, 8> force_{};
+  std::array<bool, 256> allocated_{};
   KmlMedia media_;
   KmlMidi midi_;
   std::optional<PatternDefinitions> imported_patterns_;

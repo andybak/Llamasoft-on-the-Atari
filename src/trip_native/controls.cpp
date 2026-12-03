@@ -310,7 +310,8 @@ void Controls::FinishPatch(Patterns& patterns, PalettePhases& phases) {
     return;
   }
   if (selection.path.empty()) return;
-  if (!saving_ && (_wcsicmp(selection.path.extension().c_str(), L".kml") == 0 || _wcsicmp(selection.path.extension().c_str(), L".ewe") == 0)) {
+  if (!saving_ && (_wcsicmp(selection.path.extension().c_str(), L".kml") == 0 ||
+                   _wcsicmp(selection.path.extension().c_str(), L".ewe") == 0)) {
     scripts.LoadFile(selection.path);
     panel_ = Panel::Scripts;
     script_page_ = 0;
@@ -326,41 +327,68 @@ void Controls::FinishPatch(Patterns& patterns, PalettePhases& phases) {
                           : (ok ? "Patch loaded" : "Could not read patch");
 }
 void Controls::ScriptPanel(float left, const SDL_FPoint* press, SDL_Window* window) {
-  const float x=left+20, width=side-40;
-  auto button=[&](float dx,float y,float w,const char* label,bool active=false) {
-    SDL_FRect box{x+dx,y,w,25};
-    if(press)return Inside(press->x,press->y,box);
-    Fill(box,dock_bg);
-    Text(box.x+6,y+3,label,13,active?accent:ink);
+  const float x = left + 20, width = side - 40;
+  auto button = [&](float dx, float y, float w, const char* label, bool active = false) {
+    SDL_FRect box{x + dx, y, w, 25};
+    if (press) return Inside(press->x, press->y, box);
+    Fill(box, dock_bg);
+    Text(box.x + 6, y + 3, label, 13, active ? accent : ink);
     return false;
   };
-  for(int i=0;i<4;++i){
-    if(button((i%2)*(width/2),48+(i/2)*29,width/2-4,KmlPlayer::examples[i],scripts.name==KmlPlayer::examples[i])){
-      scripts.LoadExample(i);script_page_=0;return;
+  for (int i = 0; i < 4; ++i) {
+    if (button((i % 2) * (width / 2), 48 + (i / 2) * 29, width / 2 - 4, KmlPlayer::examples[i],
+               scripts.name == KmlPlayer::examples[i])) {
+      scripts.LoadExample(i);
+      script_page_ = 0;
+      return;
     }
   }
-  if(button(0,109,width/3-3,"Open...")) {BrowsePatch(window,false);return;}
-  if(button(width/3,109,width/3-3,"Edit bank")) {scripts.Edit(window);return;}
-  if(button(2*width/3,109,width/3-3,"Unload")) {scripts.Unload();script_page_=0;return;}
-  if(!scripts.machine.error.empty() && !press)Text(x,139,scripts.machine.error.c_str(),11,accent);
-  if(scripts.name.empty()) return;
-  if(!press)Text(x,160,scripts.name.c_str(),15,ink);
-  if(button(width-64,156,64,"Stop")) {scripts.Stop();return;}
-  const int rows=std::max(1,int((height_-dock-226)/28)),per_page=3*rows;
-  int pages=std::max(1,(int(scripts.bindings.size())+per_page-1)/per_page);
-  script_page_=std::clamp(script_page_,0,pages-1);
-  for(int cell=0;cell<per_page;++cell){
-    int i=script_page_*per_page+cell;if(i>=int(scripts.bindings.size()))break;
-    const auto& bind=scripts.bindings[i];
-    if(button((cell%3)*width/3,187+(cell/3)*28,width/3-3,bind.label.c_str())){
-      scripts.Trigger(bind);return;
+  if (button(0, 109, width / 3 - 3, "Open...")) {
+    BrowsePatch(window, false);
+    return;
+  }
+  if (button(width / 3, 109, width / 3 - 3, "Edit bank")) {
+    scripts.Edit(window);
+    return;
+  }
+  if (button(2 * width / 3, 109, width / 3 - 3, "Unload")) {
+    scripts.Unload();
+    script_page_ = 0;
+    return;
+  }
+  if (!scripts.machine.error.empty() && !press) Text(x, 139, scripts.machine.error.c_str(), 11, accent);
+  if (scripts.name.empty()) {
+    if (!press && scripts.machine.error.empty()) Text(x, 151, "Choose a bank or edit a new one.", 13, muted);
+    return;
+  }
+  if (!press) Text(x, 160, scripts.name.c_str(), 15, ink);
+  if (button(width - 64, 156, 64, "Stop")) {
+    scripts.Stop();
+    return;
+  }
+  const int rows = std::max(1, int((height_ - dock - 226) / 28)), per_page = 3 * rows;
+  int pages = std::max(1, (int(scripts.bindings.size()) + per_page - 1) / per_page);
+  script_page_ = std::clamp(script_page_, 0, pages - 1);
+  for (int cell = 0; cell < per_page; ++cell) {
+    int i = script_page_ * per_page + cell;
+    if (i >= int(scripts.bindings.size())) break;
+    const auto& bind = scripts.bindings[i];
+    auto label = bind.label;
+    if (label.size() > 9) label.resize(9);
+    if (button((cell % 3) * width / 3, 187 + (cell / 3) * 28, width / 3 - 3, label.c_str())) {
+      scripts.Trigger(bind);
+      return;
     }
   }
-  if(pages>1){
-    float y=190+rows*28;
-    if(button(0,y,55,"Back"))--script_page_;
-    if(button(width-55,y,55,"Next"))++script_page_;
-    if(!press){char label[32];std::snprintf(label,sizeof(label),"%d / %d",script_page_+1,pages);Text(x+76,y+3,label,13,muted);}
+  if (pages > 1) {
+    float y = 190 + rows * 28;
+    if (button(0, y, 55, "Back")) --script_page_;
+    if (button(width - 55, y, 55, "Next")) ++script_page_;
+    if (!press) {
+      char label[32];
+      std::snprintf(label, sizeof(label), "%d / %d", script_page_ + 1, pages);
+      Text(x + 76, y + 3, label, 13, muted);
+    }
   }
 }
 void Controls::DrawLevelThumbnail(const Patterns& patterns, int level, SDL_FRect bounds) {
@@ -794,8 +822,10 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
                                    : "Expandor",
        panel_ == Panel::Symmetry ? 20 : 23, ink);
   if (decay && panel_ == Panel::Pattern) Text(left + 79, 18, "Levels", 13, accent);
-  Text(width_ - 123, 18, "Undo", 13, undo_.empty() ? dim : ink);
-  Text(width_ - 83, 18, "Redo", 13, redo_.empty() ? dim : ink);
+  if (panel_ != Panel::Scripts) {
+    Text(width_ - 123, 18, "Undo", 13, undo_.empty() ? dim : ink);
+    Text(width_ - 83, 18, "Redo", 13, redo_.empty() ? dim : ink);
+  }
   Line(width_ - 32, 22, width_ - 22, 32, muted);
   Line(width_ - 22, 22, width_ - 32, 32, muted);
   const auto g = Grid();
@@ -833,7 +863,10 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
     }
     return;
   }
-  if (panel_ == Panel::Scripts) { ScriptPanel(left, nullptr, nullptr); return; }
+  if (panel_ == Panel::Scripts) {
+    ScriptPanel(left, nullptr, nullptr);
+    return;
+  }
   if (panel_ == Panel::Files) {
     Text(x, 54, "Save the patterns and their settings", 12, muted);
     Fill({x, 87, side - 40, 38}, dock_bg);
@@ -1117,7 +1150,7 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
 bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, double now, SDL_Window* window) {
   bool filling_gradient = std::exchange(gradient_armed_, false);
   if (!visible_ || Inside(x, y, Canvas())) return false;
-  if (panel_ != Panel::None && Inside(x, y, {width_ - 131, 8, 87, 38})) {
+  if (panel_ != Panel::None && panel_ != Panel::Scripts && Inside(x, y, {width_ - 131, 8, 87, 38})) {
     UndoRedo(patterns, x >= width_ - 91);
     return true;
   }
@@ -1209,9 +1242,13 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
       panel_ = Panel::Pattern;
     return true;
   }
-  if (panel_ == Panel::Scripts) { SDL_FPoint press{x,y}; ScriptPanel(left,&press,window); return true; }
+  if (panel_ == Panel::Scripts) {
+    SDL_FPoint press{x, y};
+    ScriptPanel(left, &press, window);
+    return true;
+  }
   if (panel_ == Panel::Files) {
-    if (Inside(x,y,{left+20,215,side-40,38})) panel_=Panel::Scripts;
+    if (Inside(x, y, {left + 20, 215, side - 40, 38})) panel_ = Panel::Scripts;
     if (Inside(x, y, {left + 20, 87, side - 40, 38})) BrowsePatch(window, false);
     if (Inside(x, y, {left + 20, 135, side - 40, 38})) BrowsePatch(window, true);
     return true;
