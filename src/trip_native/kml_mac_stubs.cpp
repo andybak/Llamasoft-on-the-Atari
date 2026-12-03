@@ -1,10 +1,6 @@
-#include "kml_player.h"
+#include "kml_midi.h"
 
 namespace trip_native {
-void KmlPlayer::Edit(SDL_Window*, const KmlBinding*) {
-  machine.error = "KML editing is unavailable in this macOS build";
-}
-
 struct KmlMidi::Ports {};
 KmlMidi::KmlMidi() = default;
 KmlMidi::~KmlMidi() = default;

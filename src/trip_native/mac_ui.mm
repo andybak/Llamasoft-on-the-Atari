@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
 
+#include "kml_player.h"
 #include "mac_ui.h"
 #include "patch.h"
 #include <algorithm>
@@ -8,6 +9,46 @@
 #include <vector>
 
 namespace trip_native {
+namespace {
+NSWindow* CocoaWindow(SDL_Window* window) {
+  return (__bridge NSWindow*)SDL_GetPointerProperty(SDL_GetWindowProperties(window),
+                                                    SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+}
+}  // namespace
+
+void KmlPlayer::Edit(SDL_Window* window, const KmlBinding* binding) {
+  if (!binding) {
+    machine.error = "KML editing is unavailable in this macOS build";
+    return;
+  }
+  NSWindow* owner = CocoaWindow(window);
+  if (!owner) {
+    machine.error = "Could not open the KML viewer";
+    return;
+  }
+
+  NSAlert* viewer = [[NSAlert alloc] init];
+  viewer.icon = NSApp.applicationIconImage;
+  viewer.messageText = @(binding->title.c_str());
+  viewer.informativeText = [NSString stringWithFormat:@"%@ · Program %d · Key %@", @(name.c_str()),
+                                                      binding->program + 1, @(binding->label.c_str())];
+  NSScrollView* scroll = [NSTextView scrollableTextView];
+  scroll.frame = NSMakeRect(0, 0, 480, 240);
+  scroll.borderType = NSBezelBorder;
+  NSTextView* text = (NSTextView*)scroll.documentView;
+  text.richText = NO;
+  text.editable = NO;
+  text.selectable = YES;
+  text.font = [NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular];
+  text.textContainerInset = NSMakeSize(6, 6);
+  const auto source = machine.bank.Source(binding->program);
+  text.string = [@(source.c_str()) stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
+  if (source.empty()) viewer.informativeText = [viewer.informativeText stringByAppendingString:@" · Empty program"];
+  viewer.accessoryView = scroll;
+  [viewer addButtonWithTitle:@"Done"];
+  [viewer beginSheetModalForWindow:owner completionHandler:nil];
+}
+
 SDL_Texture* MakeMacFont(SDL_Renderer* renderer, std::array<int, 95>& advances, int cell, int columns) {
   const int width = cell * columns, height = cell * ((95 + columns - 1) / columns);
   std::vector<Uint8> coverage(width * height);
@@ -41,8 +82,7 @@ SDL_Texture* MakeMacFont(SDL_Renderer* renderer, std::array<int, 95>& advances, 
 std::future<PatchSelection> ChoosePatchFile(SDL_Window* window, bool save, std::filesystem::path initial) {
   auto result = std::make_shared<std::promise<PatchSelection>>();
   auto future = result->get_future();
-  auto owner = (__bridge NSWindow*)SDL_GetPointerProperty(SDL_GetWindowProperties(window),
-                                                         SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+  NSWindow* owner = CocoaWindow(window);
   NSSavePanel* panel = save ? [NSSavePanel savePanel] : [NSOpenPanel openPanel];
   panel.allowedFileTypes = save ? @[@"tripatch"] : @[@"tripatch", @"pat", @"kml", @"ewe"];
   panel.allowsOtherFileTypes = !save;
