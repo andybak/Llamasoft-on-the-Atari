@@ -247,11 +247,17 @@ collection's Trip-A-Tron.
    **Paint** and **Rest** in 20 ms ticks. Changing a duration switches to timed mode. Zero rest paints
    continuously. Zero paint with a nonzero rest suppresses new patterns. The cycle display follows
    the gesture, and each stroke or loop pass starts on its first tick.
-2. In **Expandor**, click **Add point** to start a point at the centre, **Duplicate** to copy the
+2. In **Expandor**, click **Add** to start a point at the centre, **Duplicate** to copy the
    selected point, or **Remove** to delete it. A pattern holds up to 16 points. Select a numbered
    tab below the grid and use the arrows to reach more points. Drag the hollow square to move the
    starting position or the arrowhead to change velocity. The swatches set the point's starting
    colour. **Pattern lifetime** sets how many velocity steps the pattern takes.
+
+   Click **Rotate** to turn the whole Expandor pattern. Choose **Positions**, **Velocities**, or
+   **Both**, select an angle, then click **Turn left** or **Turn right**. Positions turn around the
+   crosshair. Click the grid to place it or **Centre pivot** to reset it. Velocity arrows turn around
+   their own starting points. If a turn would exceed the editor bounds, try a smaller angle or a
+   different pivot. **Edit points** returns to the point editor.
 
    In **Decay**, select a level thumbnail and click grid cells to add or remove marks. Right-click a
    mark's centre to edit its colour, width and height. Click **Levels** to insert a blank level after

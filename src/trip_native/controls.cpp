@@ -21,11 +21,18 @@ constexpr int line_minimum[] = {1, 0, 1};
 constexpr int line_maximum[] = {LinePattern::kMaxLength, LinePattern::kMaxTrailback, 12};
 constexpr float step_track_width = 150;
 enum DockItem { Pattern, Palette, Mirror, Loop, Files, Screen, Count };
-constexpr const char* point_actions[] = {"Add point", "Duplicate", "Remove"};
-SDL_FRect PointAction(float x, int i) { return {x + i * 70, 45, 67, 27}; }
+constexpr const char* point_actions[] = {"Add", "Duplicate", "Remove", "Rotate"};
+SDL_FRect PointAction(float x, int i) {
+  constexpr float edges[] = {0, 37, 99, 156, 211};
+  return {x + edges[i], 45, edges[i + 1] - edges[i] - 3, 27};
+}
 bool PointActionEnabled(int i, int count) {
-  if (i == 2) return count > 0;
+  if (i >= 2) return count > 0;
   return count < Patterns::kMaxExpandorPoints && (i == 0 || count > 0);
+}
+SDL_FRect RotationButton(float x, float y, int index, int count) {
+  const float step = 211.f / count;
+  return {x + step * index, y, step - 3, 27};
 }
 struct PatternTabs {
   int first, count;
@@ -211,6 +218,8 @@ void Controls::ResetHistory() {
   active_range_ = 0;
   level_ = 0;
   point_ = 0;
+  rotation_pivot_ = {};
+  rotation_blocked_ = false;
   Release();
   before_edit_.reset();
   undo_.clear();
@@ -218,6 +227,7 @@ void Controls::ResetHistory() {
 }
 
 void Controls::UndoRedo(Patterns& patterns, bool redo) {
+  rotation_blocked_ = false;
   gradient_armed_ = false;
   EndEdit(patterns);
   auto& from = redo ? redo_ : undo_;
@@ -229,6 +239,7 @@ void Controls::UndoRedo(Patterns& patterns, bool redo) {
   level_ = from.back().level;
   point_ = from.back().point;
   if (panel_ == Panel::Levels && effect != Effect::Decay) panel_ = Panel::Pattern;
+  if (panel_ == Panel::Rotation && effect != Effect::Expandor) panel_ = Panel::Pattern;
   from.pop_back();
 }
 void Controls::Select(Effect selected) {
@@ -476,20 +487,81 @@ void Controls::PressSymmetryPanel(float x, float y) {
   }
 }
 
+void Controls::DrawRotationTools(const Patterns& patterns) {
+  const auto g = Grid();
+  const float x = width_ - side + 20, y = g.y + g.h + 8;
+  auto button = [&](float row, int i, int count, const char* label, SDL_Color colour, bool selected = false) {
+    auto bounds = RotationButton(x, row, i, count);
+    Fill(bounds, selected ? edge : dock_bg);
+    Text(bounds.x + 6, bounds.y + 5, label, 13, colour);
+  };
+  const char* targets[] = {"Positions", "Velocities", "Both"};
+  for (int i = 0; i < 3; ++i) {
+    const bool selected = rotation_target_ == static_cast<RotationTarget>(i);
+    button(45, i, 3, targets[i], selected ? accent : ink, selected);
+  }
+  if (rotation_target_ != RotationTarget::Velocities) {
+    const float px = g.x + g.w * (.5f + rotation_pivot_.x / 14.f);
+    const float py = g.y + g.h * (.5f + rotation_pivot_.y / 14.f);
+    Line(px - 6, py, px + 6, py, ink);
+    Line(px, py - 6, px, py + 6, ink);
+  }
+  Text(x, y, "Turn angle in degrees", 14, muted);
+  const char* angles[] = {"22.5", "45", "90", "180"};
+  for (int i = 0; i < 4; ++i) {
+    const bool selected = rotation_step_ == (1 << i);
+    button(y + 22, i, 4, angles[i], selected ? accent : ink, selected);
+  }
+  const auto turn_colour = patterns.expandor.empty() ? dim : ink;
+  button(y + 58, 0, 2, "Turn left", turn_colour);
+  button(y + 58, 1, 2, "Turn right", turn_colour);
+  const bool pivot_enabled = rotation_target_ != RotationTarget::Velocities;
+  button(y + 96, 0, 2, "Centre pivot", pivot_enabled ? ink : dim);
+  button(y + 96, 1, 2, "Edit points", ink);
+  if (rotation_blocked_) {
+    Text(x, y + 131, "Turn exceeds the pattern limits", 13, points[2]);
+  } else if (pivot_enabled) {
+    Text(x, y + 131, "Click the grid to set the pivot", 13, muted);
+  }
+}
+
+void Controls::PressRotation(float x, float y, Patterns& patterns) {
+  const auto g = Grid();
+  const float start = width_ - side + 20, row = g.y + g.h + 8;
+  rotation_blocked_ = false;
+  for (int i = 0; i < 3; ++i)
+    if (Inside(x, y, RotationButton(start, 45, i, 3))) rotation_target_ = static_cast<RotationTarget>(i);
+  for (int i = 0; i < 4; ++i)
+    if (Inside(x, y, RotationButton(start, row + 22, i, 4))) rotation_step_ = 1 << i;
+  if (Inside(x, y, g) && rotation_target_ != RotationTarget::Velocities) {
+    rotation_pivot_.x = std::clamp(int(std::lround(((x - g.x) / g.w - .5f) * 14)), -6, 6);
+    rotation_pivot_.y = std::clamp(int(std::lround(((y - g.y) / g.h - .5f) * 14)), -6, 6);
+  }
+  for (int i = 0; i < 2; ++i) {
+    if (Inside(x, y, RotationButton(start, row + 58, i, 2)) && !patterns.expandor.empty())
+      rotation_blocked_ = !patterns.RotateExpandor(i ? rotation_step_ : -rotation_step_, rotation_target_,
+                                                   rotation_pivot_.x, rotation_pivot_.y);
+  }
+  if (Inside(x, y, RotationButton(start, row + 96, 0, 2)) && rotation_target_ != RotationTarget::Velocities)
+    rotation_pivot_ = {};
+  if (Inside(x, y, RotationButton(start, row + 96, 1, 2))) panel_ = Panel::Pattern;
+}
+
 void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const PaletteColours& shown) {
   const float left = width_ - side, x = left + 20;
   Fill({left, 0, side, height_ - dock}, panel_bg);
   Line(left, 0, left, height_ - dock, edge);
   const bool decay = effect == Effect::Decay;
   Text(x, 13,
-       panel_ == Panel::Symmetry  ? "Symmetry"
-       : panel_ == Panel::Timing  ? "Timing"
-       : panel_ == Panel::Levels  ? "Levels"
-       : panel_ == Panel::Files   ? "Patches"
-       : panel_ == Panel::Palette ? "Palette"
-       : effect == Effect::Line   ? "Line"
-       : decay                    ? "Decay"
-                                  : "Expandor",
+       panel_ == Panel::Rotation   ? "Rotate"
+       : panel_ == Panel::Symmetry ? "Symmetry"
+       : panel_ == Panel::Timing   ? "Timing"
+       : panel_ == Panel::Levels   ? "Levels"
+       : panel_ == Panel::Files    ? "Patches"
+       : panel_ == Panel::Palette  ? "Palette"
+       : effect == Effect::Line    ? "Line"
+       : decay                     ? "Decay"
+                                   : "Expandor",
        panel_ == Panel::Symmetry ? 20 : 23, ink);
   if (decay && panel_ == Panel::Pattern) Text(left + 79, 18, "Levels", 13, accent);
   Text(width_ - 123, 18, "Undo", 13, undo_.empty() ? dim : ink);
@@ -598,8 +670,8 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
   const int point_count = static_cast<int>(patterns.expandor.size());
   if (decay) {
     Text(x, 49, "Click to toggle. Right-click to edit.", 13, muted);
-  } else {
-    for (int i = 0; i < 3; ++i) {
+  } else if (panel_ != Panel::Rotation) {
+    for (int i = 0; i < 4; ++i) {
       const auto button = PointAction(x, i);
       Fill(button, dock_bg);
       Text(button.x + 6, button.y + 5, point_actions[i], 13, PointActionEnabled(i, point_count) ? ink : dim);
@@ -607,7 +679,7 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
   }
   Fill(g, field);
   const float cx = g.x + g.w / 2, cy = g.y + g.h / 2;
-  const int divisions = decay ? 19 : 8;
+  const int divisions = decay ? 19 : panel_ == Panel::Rotation ? 14 : 8;
   for (int i = 0; i <= divisions; ++i) {
     float t = float(i) / divisions;
     Line(g.x + t * g.w, g.y, g.x + t * g.w, g.y + g.h, dock_bg);
@@ -656,6 +728,10 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
       Colour(renderer_, ink);
       SDL_RenderRect(renderer_, &cell);
     }
+  }
+  if (panel_ == Panel::Rotation) {
+    DrawRotationTools(patterns);
+    return;
   }
   const auto tabs = MakeTabs(g, decay ? level_ : point_, decay ? patterns.decay_levels : point_count, decay);
   const float tabw = tabs.TabWidth(), ty = tabs.row.y;
@@ -836,6 +912,10 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
     PressSymmetryPanel(x, y);
     return true;
   }
+  if (panel_ == Panel::Rotation) {
+    PressRotation(x, y, patterns);
+    return true;
+  }
   if (panel_ == Panel::Timing) {
     const float start = left + 20;
     if (Inside(x, y, {start, 54, 101, 33}))
@@ -908,9 +988,14 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   const bool decay = effect == Effect::Decay;
   const int point_count = static_cast<int>(patterns.expandor.size());
   if (!decay) {
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
       if (!Inside(x, y, PointAction(left + 20, i))) continue;
       if (!PointActionEnabled(i, point_count)) return true;
+      if (i == 3) {
+        rotation_blocked_ = false;
+        panel_ = Panel::Rotation;
+        return true;
+      }
       auto& list = patterns.expandor;
       if (i == 2) {
         list.erase(list.begin() + point_);

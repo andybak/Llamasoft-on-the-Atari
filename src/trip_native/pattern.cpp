@@ -2,8 +2,33 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace trip_native {
+bool PatternDefinitions::RotateExpandor(int sixteenths, RotationTarget target, int pivot_x, int pivot_y) {
+  const double angle = sixteenths * (std::numbers::pi / 8);
+  // Exact coefficients at quarter turns also keep marks on the grid boundary reversible.
+  const double c = sixteenths % 4 ? std::cos(angle) : std::round(std::cos(angle));
+  const double s = sixteenths % 4 ? std::sin(angle) : std::round(std::sin(angle));
+  auto rotate = [&](float& x, float& y, int cx, int cy, float limit) {
+    const double dx = double(x) - cx, dy = double(y) - cy;
+    const float rx = static_cast<float>(cx + c * dx - s * dy);
+    const float ry = static_cast<float>(cy + s * dx + c * dy);
+    if (std::abs(rx) > limit || std::abs(ry) > limit) return false;
+    x = rx;
+    y = ry;
+    return true;
+  };
+  auto rotated = expandor;
+  for (auto& point : rotated) {
+    if (target != RotationTarget::Velocities && !rotate(point.dx, point.dy, pivot_x, pivot_y, 6))
+      return false;
+    if (target != RotationTarget::Positions && !rotate(point.vx, point.vy, 0, 0, 13)) return false;
+  }
+  expandor.swap(rotated);
+  return true;
+}
+
 bool PatternDefinitions::InsertDecayLevel(int after, bool duplicate) {
   if (decay_levels >= kMaxDecayLevels || after < 0 || after >= decay_levels) return false;
   std::vector<DecayPoint> copies;

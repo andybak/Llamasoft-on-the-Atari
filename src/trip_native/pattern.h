@@ -30,6 +30,8 @@ struct MovingPoint {
   int colour;
 };
 
+enum class RotationTarget { Positions, Velocities, Both };
+
 // Centres are fractions of the canvas, offsets and sizes are in original pattern units.
 struct Mark {
   float centre_x, centre_y;
@@ -52,6 +54,7 @@ struct PatternDefinitions {
   int expandor_lifetime = 10;  // Velocity steps after the initial plot.
   LinePattern line;
   static constexpr int kMaxExpandorPoints = 16;
+  bool RotateExpandor(int sixteenths, RotationTarget target, int pivot_x, int pivot_y);
   std::vector<MovingPoint> expandor = {
       {0, -2, 0.75f, -2.5f, 15},
       {2, 0, 2.5f, 0.75f, 14},

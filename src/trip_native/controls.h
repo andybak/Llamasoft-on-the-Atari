@@ -51,7 +51,7 @@ class Controls : public InstrumentSettings {
   };
   std::optional<EditState> before_edit_;
   std::deque<EditState> undo_, redo_;
-  enum class Panel { None, Pattern, Palette, Files, Levels, Timing, Symmetry };
+  enum class Panel { None, Pattern, Palette, Files, Levels, Timing, Symmetry, Rotation };
   enum class Drag {
     None,
     LineSlider,
@@ -77,6 +77,8 @@ class Controls : public InstrumentSettings {
   void DrawTimingPanel(const Gesture& gesture);
   void DrawSymmetryPanel();
   void PressSymmetryPanel(float x, float y);
+  void DrawRotationTools(const Patterns& patterns);
+  void PressRotation(float x, float y, Patterns& patterns);
   void DrawStepSlider(float x, float track, float fraction);
   int StepSliderValue(float x, int nudge, int value, int lo, int hi) const;
   void AdjustTiming(float x, int nudge, bool rest);
@@ -103,6 +105,10 @@ class Controls : public InstrumentSettings {
   int colour_ = 1, channel_ = 0, range_anchor_ = 1;
   int line_slot_ = 0, line_slider_ = 0;
   int point_ = 0, level_ = 0;
+  SDL_Point rotation_pivot_{};
+  RotationTarget rotation_target_ = RotationTarget::Both;
+  int rotation_step_ = 1;
+  bool rotation_blocked_ = false;
   SDL_Point decay_cell_{};
   SDL_FPoint grab_{};
 };
