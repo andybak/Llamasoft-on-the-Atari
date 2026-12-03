@@ -249,7 +249,10 @@ collection's Trip-A-Tron.
    reflection. Close the side panel with its cross, or press **Tab** to hide or restore all controls.
 4. **1 / 2** select Decay / Expandor, **M** toggles reflection, **C** toggles cycling, and **Space**
    clears both the canvas and the recorded gesture. **F1** shows help, **F11** toggles fullscreen,
-   and **Esc** quits. Edits and the recorded gesture last for the current session.
+   and **Esc** quits.
+5. Open **Patch** in the bottom strip. **Save patch as** (**Ctrl+S**) stores both patterns, the palette,
+   cycle settings, active pattern, reflection and smoothing delay in a named `.tripatch` file. **Open patch**
+   (**Ctrl+O**) recalls them. A recorded gesture stays in the session, so you can audition patches with the same stroke.
 
 ### Kinder on eyes and ears
 

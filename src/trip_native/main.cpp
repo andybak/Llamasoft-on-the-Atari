@@ -71,6 +71,7 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
     int window_w, window_h;
     if (!SDL_GetWindowSize(window, &window_w, &window_h)) return 1;
     controls.Resize(window_w, window_h);
+    controls.FinishPatch(patterns, palette_phase);
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
       const double when = std::clamp(event.common.timestamp / 1e9, previous, now);
@@ -107,6 +108,11 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
           break;
         case SDL_EVENT_KEY_DOWN:
           if (event.key.repeat) break;
+          if ((event.key.mod & SDL_KMOD_CTRL) && (event.key.key == SDLK_O || event.key.key == SDLK_S)) {
+            gesture.Finish(when);
+            controls.BrowsePatch(window, event.key.key == SDLK_S);
+            break;
+          }
           switch (event.key.key) {
             case SDLK_ESCAPE:
               return 0;

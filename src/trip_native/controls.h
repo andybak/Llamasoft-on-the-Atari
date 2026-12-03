@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gesture.h"
+#include "patch.h"
 #include "pattern.h"
 #include <SDL3/SDL.h>
 #include <array>
@@ -39,6 +40,8 @@ class Controls {
  public:
   explicit Controls(SDL_Renderer* renderer);
   ~Controls();
+  void BrowsePatch(SDL_Window* window, bool save);
+  void FinishPatch(Patterns& patterns, double& phase);
   void Resize(float width, float height);
   void Draw(const Patterns& patterns, const Gesture& gesture, int phase, bool fullscreen);
   bool Press(float x, float y, Patterns& patterns, Gesture& gesture, double now, SDL_Window* window);
@@ -53,7 +56,7 @@ class Controls {
   int direction = 1, delay_ticks = 4;
 
  private:
-  enum class Panel { None, Pattern, Palette };
+  enum class Panel { None, Pattern, Palette, Files };
   enum class Drag { None, Vector, Delay, Channel, Range, Speed };
   void Text(float x, float y, const char* value, float size, SDL_Color colour);
   void Fill(SDL_FRect rect, SDL_Color colour);
@@ -64,6 +67,10 @@ class Controls {
   SDL_FRect Grid() const;
   SDL_FRect DockItem(int index) const;
   float SliderY() const;
+  std::future<PatchSelection> dialog_;
+  std::filesystem::path patch_path_;
+  bool saving_ = false;
+  const char* patch_status_ = "";
   SDL_Renderer* renderer_;
   SDL_Texture* font_ = nullptr;
   std::array<int, 95> advances_{};

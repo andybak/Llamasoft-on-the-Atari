@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <chrono>
 
 namespace trip_native {
 namespace {
@@ -15,7 +16,7 @@ constexpr SDL_Color edge{56, 62, 76, 255}, muted{165, 174, 192, 255}, ink{237, 2
 constexpr SDL_Color accent{112, 235, 216, 255}, dim{82, 90, 106, 255};
 constexpr SDL_Color points[] = {
     {112, 235, 216, 255}, {244, 150, 184, 255}, {250, 197, 122, 255}, {172, 153, 255, 255}};
-enum DockItem { Pattern, Palette, Mirror, Loop, Screen, Count };
+enum DockItem { Pattern, Palette, Mirror, Loop, Files, Screen, Count };
 bool Inside(float x, float y, SDL_FRect rect) {
   return x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h;
 }
@@ -113,7 +114,7 @@ SDL_FRect Controls::Grid() const {
 }
 float Controls::SliderY() const { return Grid().y + Grid().h + 78; }
 SDL_FRect Controls::DockItem(int i) const {
-  constexpr float bounds[] = {0, .28f, .52f, .67f, .85f, 1};
+  constexpr float bounds[] = {0, .25f, .44f, .58f, .72f, .86f, 1};
   return {width_ * bounds[i], height_ - dock, width_ * (bounds[i + 1] - bounds[i]), dock};
 }
 SDL_FPoint Controls::Origin(const MovingPoint& p) const {
@@ -135,15 +136,53 @@ void Controls::ToggleUI() {
   Release();
 }
 
+void Controls::BrowsePatch(SDL_Window* window, bool save) {
+  if (dialog_.valid()) return;
+  Release();
+  visible_ = true;
+  panel_ = Panel::Files;
+  saving_ = save;
+  patch_status_ = "";
+  dialog_ = ChoosePatchFile(window, save, patch_path_);
+}
+
+void Controls::FinishPatch(Patterns& patterns, double& phase) {
+  if (!dialog_.valid() || dialog_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+  auto selection = dialog_.get();
+  if (selection.failed) {
+    patch_status_ = "File picker unavailable";
+    return;
+  }
+  if (selection.path.empty()) return;
+  bool ok = saving_ ? SavePatch(selection.path, *this, patterns, phase)
+                    : LoadPatch(selection.path, *this, patterns, phase);
+  if (ok) patch_path_ = std::move(selection.path);
+  patch_status_ = saving_ ? (ok ? "Patch saved" : "Could not save patch")
+                          : (ok ? "Patch loaded" : "Could not read patch");
+}
 void Controls::DrawPanel(const Patterns& patterns, int phase) {
   const float left = width_ - side, x = left + 20;
   Fill({left, 0, side, height_ - dock}, panel_bg);
   Line(left, 0, left, height_ - dock, edge);
   const bool decay = effect == Effect::Decay;
-  Text(x, 13, panel_ == Panel::Palette ? "Palette" : decay ? "Decay" : "Expandor", 23, ink);
+  Text(x, 13,
+       panel_ == Panel::Files     ? "Patches"
+       : panel_ == Panel::Palette ? "Palette"
+       : decay                    ? "Decay"
+                                  : "Expandor",
+       23, ink);
   Line(width_ - 32, 22, width_ - 22, 32, muted);
   Line(width_ - 22, 22, width_ - 32, 32, muted);
   const auto g = Grid();
+  if (panel_ == Panel::Files) {
+    Text(x, 54, "Save both patterns and their settings", 12, muted);
+    Fill({x, 87, side - 40, 38}, dock_bg);
+    Text(x + 12, 94, "Open patch...", 16, dialog_.valid() ? dim : ink);
+    Fill({x, 135, side - 40, 38}, dock_bg);
+    Text(x + 12, 142, "Save patch as...", 16, dialog_.valid() ? dim : ink);
+    Text(x, 192, patch_status_, 14, muted);
+    return;
+  }
   if (panel_ == Panel::Palette) {
     const float sw = (side - 40) / 15;
     char label[40];
@@ -243,7 +282,7 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, int phase,
   const float y = height_ - dock;
   Fill({0, y, width_, dock}, dock_bg);
   Line(0, y, width_, y, edge);
-  const char* labels[] = {"Pattern", "Palette", "Symmetry", "Gesture", "Display"};
+  const char* labels[] = {"Pattern", "Palette", "Symmetry", "Gesture", "Patch", "Display"};
   for (int i = 0; i < Count; ++i) {
     auto b = DockItem(i);
     if (i) Line(b.x, y + 10, b.x, y + dock - 10, edge);
@@ -260,6 +299,7 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, int phase,
       for (int j = 0; j < 15; ++j) Fill({x + j * sw, y + 34, sw + .4f, 12}, palette.At(j + 1, phase));
     } else {
       const char* value = i == Mirror   ? (mirror ? "Four-way" : "Off")
+                          : i == Files  ? "Open / Save"
                           : i == Screen ? (fullscreen ? "Windowed" : "Fullscreen")
                                         : (gesture.Recording() ? "Recording"
                                            : gesture.Looping() ? "Stop loop"
@@ -298,6 +338,9 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
       case Loop:
         gesture.Toggle(now);
         break;
+      case Files:
+        panel_ = panel_ == Panel::Files ? Panel::None : Panel::Files;
+        break;
       case Screen:
         SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
         break;
@@ -307,6 +350,11 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   const float left = width_ - side;
   if (Inside(x, y, {width_ - 44, 8, 40, 40})) {
     panel_ = Panel::None;
+    return true;
+  }
+  if (panel_ == Panel::Files) {
+    if (Inside(x, y, {left + 20, 87, side - 40, 38})) BrowsePatch(window, false);
+    if (Inside(x, y, {left + 20, 135, side - 40, 38})) BrowsePatch(window, true);
     return true;
   }
   if (panel_ == Panel::Palette) {
