@@ -24,7 +24,7 @@ constexpr SDL_Color points[] = {
 constexpr int line_minimum[] = {1, 0, 1};
 constexpr int line_maximum[] = {LinePattern::kMaxLength, LinePattern::kMaxTrailback, 12};
 constexpr float step_track_width = 150;
-enum DockItem { Pattern, Palette, Mirror, Loop, Instruments, Scripts, Files, Screen, Count };
+enum DockItem { Pattern, Palette, Mirror, Loop, Tools, Scripts, Files, Screen, Count };
 constexpr const char* point_actions[] = {"Add", "Duplicate", "Remove", "Rotate"};
 SDL_FRect PointAction(float x, int i) {
   constexpr float edges[] = {0, 37, 99, 156, 211};
@@ -182,7 +182,7 @@ float Controls::PanelWidth() const {
              : side;
 }
 bool Controls::PanelHasUndo() const {
-  return panel_ != Panel::None && panel_ != Panel::Files && panel_ != Panel::Instruments &&
+  return panel_ != Panel::None && panel_ != Panel::Files && panel_ != Panel::Tools &&
          panel_ != Panel::Scripts && panel_ != Panel::Scope && panel_ != Panel::Starfield &&
          panel_ != Panel::Video && panel_ != Panel::Waves;
 }
@@ -412,7 +412,7 @@ void Controls::DrawThumbnail(const KmlBinding& bind, SDL_FRect box) {
     }
   }
 }
-void Controls::InstrumentMenu(const SDL_FPoint* press) {
+void Controls::ToolMenu(const SDL_FPoint* press) {
   const float x = width_ - PanelWidth() + 20;
   auto button = [&](int row, const char* label) {
     return LiveButton(press, {x, 50.f + 44 * row, side - 40, 35}, label);
@@ -1542,7 +1542,7 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
        : panel_ == Panel::Timing      ? "Timing"
        : panel_ == Panel::Levels      ? "Levels"
        : panel_ == Panel::Scripts     ? "Scripts & Examples"
-       : panel_ == Panel::Instruments ? "Instruments"
+       : panel_ == Panel::Tools ? "Tools"
        : panel_ == Panel::Scope       ? "Sillyscope"
        : panel_ == Panel::Starfield   ? "Starfield"
        : panel_ == Panel::Video       ? "Video Sequencer"
@@ -1615,8 +1615,8 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
     ScriptPanel(left, nullptr, nullptr);
     return;
   }
-  if (panel_ == Panel::Instruments) {
-    InstrumentMenu(nullptr);
+  if (panel_ == Panel::Tools) {
+    ToolMenu(nullptr);
     return;
   }
   if (panel_ == Panel::Files) {
@@ -1832,13 +1832,13 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
   Fill({0, y, width_, dock}, dock_bg);
   Line(0, y, width_, y, edge);
   const char* labels[Count] = {
-      "Pattern", "Palette", "Symmetry", "Gesture", "Instruments", "Scripts & Examples", "Files", "Display"};
+      "Pattern", "Palette", "Symmetry", "Gesture", "Tools", "Scripts & Examples", "Files", "Display"};
   for (int i = 0; i < Count; ++i) {
     auto b = DockItem(i);
     if (i) Line(b.x, y + 10, b.x, y + dock - 10, edge);
-    if (i == Instruments || i == Scripts || i == Files) {
+    if (i == Tools || i == Scripts || i == Files) {
       const bool active =
-          i == Instruments ? (panel_ == Panel::Instruments || panel_ == Panel::Scope ||
+          i == Tools ? (panel_ == Panel::Tools || panel_ == Panel::Scope ||
                               panel_ == Panel::Starfield || panel_ == Panel::Waves || panel_ == Panel::Video)
           : i == Scripts   ? panel_ == Panel::Scripts
                            : panel_ == Panel::Files;
@@ -1952,8 +1952,8 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
         else
           gesture.Toggle(now);
         break;
-      case Instruments:
-        panel_ = panel_ == Panel::Instruments ? Panel::None : Panel::Instruments;
+      case Tools:
+        panel_ = panel_ == Panel::Tools ? Panel::None : Panel::Tools;
         break;
       case Scripts:
         panel_ = panel_ == Panel::Scripts ? Panel::None : Panel::Scripts;
@@ -2043,12 +2043,12 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
     ScriptPanel(left, &press, window);
     return true;
   }
-  if (panel_ == Panel::Files || panel_ == Panel::Instruments) {
+  if (panel_ == Panel::Files || panel_ == Panel::Tools) {
     SDL_FPoint press{x, y};
     if (panel_ == Panel::Files)
       FilePanel(&press, window);
     else
-      InstrumentMenu(&press);
+      ToolMenu(&press);
     return true;
   }
   if (panel_ == Panel::Palette) {

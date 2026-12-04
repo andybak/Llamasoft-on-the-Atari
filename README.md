@@ -248,26 +248,26 @@ Expandor motion interpolated between steps. The native player runs KML on eight 
 
 #### Live Sillyscope
 
-1. In **Scripts & Examples**, choose **DEMO2**, play **Cross-swept laser** (key **1**), then click **Sillyscope**. To start a fresh trace with no bank loaded, open **Instruments → Sillyscope**.
+1. In **Scripts & Examples**, choose **DEMO2**, play **Cross-swept laser** (key **1**), then click **Sillyscope**. To start a fresh trace with no bank loaded, open **Tools → Sillyscope**.
 2. Select **Trace 1** or **Trace 2**. The highlighted X and Y waveforms and slider values show the current settings. Try increasing **Trail length**, then change **X sweep** to see how the path changes. The **−** and **+** buttons step by one.
 3. Pick a colour or switch between **Dots** and **Lines**. Each adjustment takes control of that setting while KML continues driving the others. **Follow KML** releases all live edits on the selected trace. Live edits last until you release them, stop playback, or load another bank.
 
 #### Waveform Builder and Oscillator FX
 
-1. Open **Instruments → Waveform Builder**, select wave **1–8**, and drag across the graph. Each wave has 256 signed samples. The shape buttons replace the selected wave. Click **Try in scope** to see it drive a trace. To edit an original example, play **DEMO2 → Cross-swept laser**, open **Sillyscope**, then click **Waves** to draw directly into the trace's X wave.
-2. To modulate your painting, open **Instruments → Oscillator FX**. Click the current destination and choose **Drawing X offset**. Select a wave and set its base to **Constant** with a value of **0**. Click **Clock → Loop**, then paint on the canvas. The wave now shifts the marks horizontally. **Ticks / step** slows the sweep, and **Start** and **End** limit it to part of the wave.
+1. Open **Tools → Waveform Builder**, select wave **1–8**, and drag across the graph. Each wave has 256 signed samples. The shape buttons replace the selected wave. Click **Try in scope** to see it drive a trace. To edit an original example, play **DEMO2 → Cross-swept laser**, open **Sillyscope**, then click **Waves** to draw directly into the trace's X wave.
+2. To modulate your painting, open **Tools → Oscillator FX**. Click the current destination and choose **Drawing X offset**. Select a wave and set its base to **Constant** with a value of **0**. Click **Clock → Loop**, then paint on the canvas. The wave now shifts the marks horizontally. **Ticks / step** slows the sweep, and **Start** and **End** limit it to part of the wave.
 3. **Bounce** reverses at each end. **One-shot** waits for **Trigger** or a KML `GATE` command. In **FX routing**, each destination has its own base, wave, transform and scale. Choose **Off** to disconnect it. The clock and wave are shared by every destination that uses that slot.
 4. In **Draw wave**, use **Save bank...** to keep all eight waves, their clocks and the routes together in an Atari Trip-A-Tron `.WAV` bank. **Open bank...** loads them into the current session while KML keeps playing. Loading another demo also loads that demo's wave settings.
 
 #### Live Starfield
 
-1. Open **Instruments → Starfield** to start a fresh starfield with no bank loaded. To edit an original example, open **Scripts & Examples → DEMO2**, press **Z** for **Sine-wave star trail**, then click **Starfield**.
+1. Open **Tools → Starfield** to start a fresh starfield with no bank loaded. To edit an original example, open **Scripts & Examples → DEMO2**, press **Z** for **Sine-wave star trail**, then click **Starfield**.
 2. Drag anywhere on the canvas to place the emitter. **Scatter** gives new stars random starting positions. Under **Motion**, change the X, Y and Z velocities or **Spin**. **Interval** sets the time between automatic emissions in 20 ms ticks.
 3. Under **Colour & trail**, choose the first and last palette colours, trail length, and star dimensions. **Stop emission** lets existing stars finish. **Clear stars** removes them immediately. **Follow KML** gives control of the settings back to the running program.
 
 #### Video Sequencer (VSEQ)
 
-1. Open **Instruments → Video Sequencer**. With a KML demo running, click **Capture live frame**. While painting, press **Ctrl+Enter** on Windows or **Cmd+Return** on macOS to capture under the pointer. Each frame keeps the canvas resolution and colours from that moment.
+1. Open **Tools → Video Sequencer**. With a KML demo running, click **Capture live frame**. While painting, press **Ctrl+Enter** on Windows or **Cmd+Return** on macOS to capture under the pointer. Each frame keeps the canvas resolution and colours from that moment.
 2. Click a thumbnail to inspect it on the canvas. **Prev** and **Next** step through the sequence. **Move earlier**, **Move later**, and **Remove** act on the selected frame.
 3. Set the frame rate and click **Play**. **Loop** repeats the sequence, and **Pause** holds the current frame. **Live canvas** returns to the running instrument. Captures stay available when you switch tools or KML banks during the session and are cleared when you quit.
 

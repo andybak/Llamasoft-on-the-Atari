@@ -65,7 +65,7 @@ class Controls : public InstrumentSettings {
     Pattern,
     Palette,
     Files,
-    Instruments,
+    Tools,
     Levels,
     Timing,
     Symmetry,
@@ -154,7 +154,7 @@ class Controls : public InstrumentSettings {
   std::future<KmlThumbnail> pending_preview_;
   std::stop_source preview_stop_;
   void DrawThumbnail(const KmlBinding& binding, SDL_FRect bounds);
-  void InstrumentMenu(const SDL_FPoint* press);
+  void ToolMenu(const SDL_FPoint* press);
   void FilePanel(const SDL_FPoint* press, SDL_Window* window);
   void ScriptPanel(float left, const SDL_FPoint* press, SDL_Window* window);
   void VideoPanel(const SDL_FPoint* press, double now);
