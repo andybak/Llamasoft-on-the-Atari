@@ -160,17 +160,6 @@ void KmlPlayer::Edit(SDL_Window* owner, const KmlBinding* binding) {
     return;
   }
   if (result != IDOK && result != ID_PLAY) return;
-  if (name.empty()) {
-    std::vector<uint8_t> bytes;
-    if (!editor.bank.Encode(bytes, machine.error) || !Load(bytes, "Untitled", directory, {})) return;
-  } else {
-    machine.Stop();
-    machine.bank = std::move(editor.bank);
-    RefreshBindings();
-  }
-  machine.error.clear();
-  midi_.Select(editor.input, editor.output);
-  last_program_ = editor.program;
-  if (result == ID_PLAY) machine.Start(editor.program);
+  ApplyEditor(std::move(editor.bank), editor.program, editor.input, editor.output, result == ID_PLAY);
 }
 }  // namespace trip_native

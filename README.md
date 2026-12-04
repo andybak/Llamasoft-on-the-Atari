@@ -232,7 +232,7 @@ Trip-A-Tron's harshest flashing palettes are calmed into gentle pulses.
 
 ### Standalone native Trip-A-Tron port
 
-Build the `tripatron` CMake target and launch `build\tripatron.exe`. The native instrument runs
+Build the `tripatron` CMake target and launch `build\tripatron.exe` on Windows or `build/Trip-A-Tron.app` on macOS. On Mac, place the original `game/Trip-A-Tron/TRIP1.TOS` next to the app (or inside `Contents/Resources`) to use the demo gallery. The native instrument runs
 directly on Windows and needs no Atari disk. It implements three pattern types from the manual's Pattern
 Edit chapter. With the collection's Atari data present, it opens the original demo banks automatically. **Decay** adds successive levels and shifts the colours
 of the earlier points. **Expandor** moves each point along its own velocity vector until its lifetime
@@ -243,8 +243,8 @@ Expandor motion interpolated between steps. The native player runs KML on eight 
 
 1. Open **Files → KML scripts and examples**. The browser opens on **KMLDEMO** if no bank is loaded. Click **Play** beside **Spinning line fan**, click its thumbnail, or press its original key, **1**. Use **Next** and **Back** to browse. **Stop** stops playback. **Unload** releases the keyboard assignments.
 2. Select **DEMO1**, **DEMO2** or **FOR1024K** for the other original sets. The example buttons read the collection's Trip-A-Tron data. To use your own files, click **Open...** and choose a `.KML` bank or an `.EWE` macro with its companion files.
-3. Click a card’s **View KML** to see that program’s source. On macOS you can scroll, select and copy the commands, then click **Done**. On Windows, **View KML** opens the editor with that key selected, and **Edit bank** opens the last triggered program. Select any of the 128 programs, edit its commands, and click **Apply and run**. Use **Key**, **Runs program** and **Channel** to change a binding. **Save bank as...** writes an Atari-format `.KML` file. Opening the editor with no bank loaded starts a blank bank.
-4. For MIDI-driven scripts, select the Windows MIDI input and output in the editor. `SYNTH` and `POLY` read notes and pitch bend. `SEND` and `LINK` exchange cursor positions between native players using a SysEx packet.
+3. Click a card’s **View KML** to see that program’s source. **View KML** opens the editor with that key selected, and **Edit bank** opens the last triggered program. Select any of the 128 programs, edit its commands, and click **Apply and run**. Use **Key**, **Runs program** and **Channel** to change a binding. **Save bank as...** writes an Atari-format `.KML` file. Opening the editor with no bank loaded starts a blank bank.
+4. For MIDI-driven scripts, select the MIDI input and output in the editor. The Mac version lists CoreMIDI sources and destinations, including virtual ports. `SYNTH` and `POLY` read notes and pitch bend. `SEND` and `LINK` exchange cursor positions between native players using a SysEx packet.
 
 #### Live Sillyscope
 

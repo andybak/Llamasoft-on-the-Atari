@@ -103,6 +103,7 @@ class KmlPlayer final : public KmlHost {
   int Command(KmlOp op, KmlArgs& args, int channel) override;
 
  private:
+  void ApplyEditor(KmlBank bank, int program, int input, int output, bool play);
   bool LoadEmptyBank();
   bool Load(std::span<const uint8_t> bytes, std::string title, const std::filesystem::path& dir,
             KmlMedia media, std::span<const uint8_t> macro = {}, bool boot = false);

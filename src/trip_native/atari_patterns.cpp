@@ -1,6 +1,7 @@
 #include "atari_patterns.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <fstream>
 #include <span>
@@ -194,9 +195,26 @@ bool LoadAtariPatterns(const std::filesystem::path& file, PatternDefinitions& pa
   return Import(ReadFile(file, 1024 * 1024), patterns);
 }
 std::vector<uint8_t> ReadAtariAsset(const std::filesystem::path& dir, std::string_view name) {
-  for (const auto& root : {dir, dir / "game" / "Trip-A-Tron",
-                           dir.parent_path() / "Private" / "new" / "trip_a_t" / "TRIP_A_T.RON"}) {
+  auto base = dir.has_filename() ? dir : dir.parent_path();
+  std::vector<std::filesystem::path> roots{base, base / "game" / "Trip-A-Tron"};
+#ifdef __APPLE__
+  auto bundle = base.parent_path().parent_path();
+  if (base.filename() == "Resources" && base.parent_path().filename() == "Contents" && bundle.extension() == ".app") {
+    base = bundle.parent_path();
+    roots.push_back(base);
+    roots.push_back(base / "game" / "Trip-A-Tron");
+  }
+#endif
+  roots.push_back(base.parent_path() / "Private" / "new" / "trip_a_t" / "TRIP_A_T.RON");
+  for (const auto& root : roots) {
     auto bytes = ReadFile(root / name, 32 * 1024 * 1024);
+#ifdef __APPLE__
+    if (bytes.empty()) {
+      std::string upper(name);
+      std::transform(upper.begin(), upper.end(), upper.begin(), [](unsigned char c) { return std::toupper(c); });
+      if (upper != name) bytes = ReadFile(root / upper, 32 * 1024 * 1024);
+    }
+#endif
     if (!bytes.empty()) return bytes;
     bytes = ReadInstaller(root / "TRIP1.TOS", name);
     if (!bytes.empty()) return bytes;

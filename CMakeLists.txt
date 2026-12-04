@@ -30,21 +30,26 @@ set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
 add_subdirectory(third_party/SDL EXCLUDE_FROM_ALL)
 
 # Standalone native Trip-A-Tron instrument.
-add_executable(tripatron WIN32 MACOSX_BUNDLE
-  src/trip_native/main.cpp src/trip_native/pattern.cpp src/trip_native/controls.cpp
+add_executable(tripatron WIN32 MACOSX_BUNDLE src/trip_native/main.cpp)
+set(tripatron_sources
+  src/trip_native/pattern.cpp src/trip_native/controls.cpp
   src/trip_native/patch.cpp src/trip_native/palette.cpp src/trip_native/video_sequencer.cpp
   src/trip_native/kml_media.cpp src/trip_native/kml_player.cpp src/trip_native/kml_canvas.cpp
-  src/trip_native/kml.cpp src/trip_native/atari_patterns.cpp src/trip_native/kml_gallery.cpp
+  src/trip_native/kml.cpp src/trip_native/kml_midi.cpp src/trip_native/atari_patterns.cpp src/trip_native/kml_gallery.cpp
   third_party/lhasa/lh1_decoder.c)
 target_link_libraries(tripatron PRIVATE SDL3::SDL3-static)
 add_executable(tripatron_kml_test EXCLUDE_FROM_ALL Tools/test_native_kml.cpp src/trip_native/kml.cpp)
 if(APPLE)
-  target_sources(tripatron PRIVATE src/trip_native/mac_ui.mm src/trip_native/kml_mac_stubs.cpp)
-  target_compile_options(tripatron PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
+  add_library(tripatron_mac_native STATIC ${tripatron_sources} src/trip_native/mac_ui.mm src/trip_native/kml_editor_mac.mm src/trip_native/kml_midi_mac.cpp)
+  target_compile_options(tripatron_mac_native PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
   # Xcode's libc++ provides C++20 stop tokens in its experimental library.
-  target_compile_options(tripatron PRIVATE "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:-fexperimental-library>")
-  target_link_options(tripatron PRIVATE -fexperimental-library)
-  target_link_libraries(tripatron PRIVATE "-framework AppKit" "-framework CoreText")
+  target_compile_options(tripatron_mac_native PUBLIC "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:-fexperimental-library>")
+  target_link_options(tripatron_mac_native PUBLIC -fexperimental-library)
+  target_link_libraries(tripatron_mac_native PUBLIC SDL3::SDL3-static "-framework AppKit" "-framework CoreText" "-framework CoreMIDI" "-framework CoreFoundation")
+  target_link_libraries(tripatron PRIVATE tripatron_mac_native)
+  add_executable(tripatron_mac_test EXCLUDE_FROM_ALL Tools/test_native_mac.mm)
+  target_compile_options(tripatron_mac_test PRIVATE -fobjc-arc)
+  target_link_libraries(tripatron_mac_test PRIVATE tripatron_mac_native)
   set_target_properties(tripatron PROPERTIES OUTPUT_NAME "Trip-A-Tron"
     MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.jedeyesniv-art.tripatron"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
@@ -52,7 +57,7 @@ if(APPLE)
   # The other collection targets use Windows-specific host code.
   return()
 endif()
-target_sources(tripatron PRIVATE src/trip_native/kml_editor.rc src/trip_native/kml_editor.cpp src/trip_native/kml_midi.cpp)
+target_sources(tripatron PRIVATE ${tripatron_sources} src/trip_native/kml_editor.rc src/trip_native/kml_editor.cpp src/trip_native/kml_midi_win.cpp)
 target_link_libraries(tripatron PRIVATE gdi32 comdlg32 ole32 winmm)
 
 # Musashi 68000 core: its sources are copied to the build dir with our m68kconf.h over theirs, and the opcode

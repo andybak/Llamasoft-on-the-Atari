@@ -260,6 +260,21 @@ void KmlPlayer::Stop() {
     t.points.clear();
   }
 }
+void KmlPlayer::ApplyEditor(KmlBank bank, int program, int input, int output, bool play) {
+  if (name.empty()) {
+    std::vector<uint8_t> bytes;
+    if (!bank.Encode(bytes, machine.error) || !Load(bytes, "Untitled", directory, {})) return;
+  } else {
+    machine.Stop();
+    machine.bank = std::move(bank);
+    RefreshBindings();
+  }
+  machine.error.clear();
+  midi_.Select(input, output);
+  last_program_ = program;
+  if (play) machine.Start(program);
+}
+
 bool KmlPlayer::LoadEmptyBank() {
   std::vector<uint8_t> bytes;
   return KmlBank{}.Encode(bytes, machine.error) && Load(bytes, "Untitled", directory, {});

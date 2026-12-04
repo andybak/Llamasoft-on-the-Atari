@@ -1,0 +1,42 @@
+name: Native Trip-A-Tron for Mac
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/trip_native/**'
+      - 'CMakeLists.txt'
+      - 'Tools/test_native_*'
+      - 'third_party/SDL'
+      - '.github/workflows/native-tripatron-mac.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch SDL
+        run: git submodule update --init --depth 1 third_party/SDL
+      - name: Configure universal build
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DSDL_HIDAPI_LIBUSB=OFF
+      - name: Build instrument and checks
+        run: cmake --build build --target tripatron tripatron_mac_test tripatron_kml_test --parallel 4
+      - name: Check KML, editor and MIDI
+        run: |
+          build/tripatron_kml_test
+          build/tripatron_mac_test
+      - name: Package app
+        run: |
+          app=build/Trip-A-Tron.app
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/Trip-A-Tron"
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+          ditto -c -k --keepParent "$app" build/Trip-A-Tron-mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Trip-A-Tron-mac
+          path: build/Trip-A-Tron-mac.zip
