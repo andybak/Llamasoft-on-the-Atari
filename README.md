@@ -241,14 +241,14 @@ Expandor motion interpolated between steps. The native player runs KML on eight 
 
 #### Playing and editing KML
 
-1. Open **Files → KML scripts and examples**. The browser opens on **KMLDEMO** if no bank is loaded. Click **Play** beside **Spinning line fan**, click its thumbnail, or press its original key, **1**. Use **Next** and **Back** to browse. **Stop** stops playback. **Unload** releases the keyboard assignments.
+1. Open **Files → Scripts & Examples**. The browser opens on **KMLDEMO** if no bank is loaded. Click **Play** beside **Spinning line fan**, click its thumbnail, or press its original key, **1**. Use **Next** and **Back** to browse. **Stop** stops playback. **Unload** releases the keyboard assignments.
 2. Select **DEMO1**, **DEMO2** or **FOR1024K** for the other original sets. The example buttons read the collection's Trip-A-Tron data. To use your own files, click **Open...** and choose a `.KML` bank or an `.EWE` macro with its companion files.
 3. Click a card’s **View KML** to see that program’s source. **View KML** opens the editor with that key selected, and **Edit bank** opens the last triggered program. Select any of the 128 programs, edit its commands, and click **Apply and run**. Use **Key**, **Runs program** and **Channel** to change a binding. **Save bank as...** writes an Atari-format `.KML` file. Opening the editor with no bank loaded starts a blank bank.
 4. For MIDI-driven scripts, select the MIDI input and output in the editor. The Mac version lists CoreMIDI sources and destinations, including virtual ports. `SYNTH` and `POLY` read notes and pitch bend. `SEND` and `LINK` exchange cursor positions between native players using a SysEx packet.
 
 #### Live Sillyscope
 
-1. In **KML scripts and examples**, choose **DEMO2**, play **Cross-swept laser** (key **1**), then click **Sillyscope**. To start a fresh trace with no bank loaded, open **Files → Live Sillyscope**.
+1. In **Scripts & Examples**, choose **DEMO2**, play **Cross-swept laser** (key **1**), then click **Sillyscope**. To start a fresh trace with no bank loaded, open **Files → Live Sillyscope**.
 2. Select **Trace 1** or **Trace 2**. The highlighted X and Y waveforms and slider values show the current settings. Try increasing **Trail length**, then change **X sweep** to see how the path changes. The **−** and **+** buttons step by one.
 3. Pick a colour or switch between **Dots** and **Lines**. Each adjustment takes control of that setting while KML continues driving the others. **Follow KML** releases all live edits on the selected trace. Live edits last until you release them, stop playback, or load another bank.
 
@@ -261,7 +261,7 @@ Expandor motion interpolated between steps. The native player runs KML on eight 
 
 #### Live Starfield
 
-1. Open **Files → Live Starfield** to start a fresh starfield with no bank loaded. To edit an original example, open **KML scripts and examples → DEMO2**, press **Z** for **Sine-wave star trail**, then click **Starfield**.
+1. Open **Files → Live Starfield** to start a fresh starfield with no bank loaded. To edit an original example, open **Scripts & Examples → DEMO2**, press **Z** for **Sine-wave star trail**, then click **Starfield**.
 2. Drag anywhere on the canvas to place the emitter. **Scatter** gives new stars random starting positions. Under **Motion**, change the X, Y and Z velocities or **Spin**. **Interval** sets the time between automatic emissions in 20 ms ticks.
 3. Under **Colour & trail**, choose the first and last palette colours, trail length, and star dimensions. **Stop emission** lets existing stars finish. **Clear stars** removes them immediately. **Follow KML** gives control of the settings back to the running program.
 
@@ -335,8 +335,8 @@ Expandor motion interpolated between steps. The native player runs KML on eight 
    clears both the canvas and the recorded gesture. **F1** shows help, **F11** toggles fullscreen,
    and **Esc** quits.
 5. **Undo** and **Redo** in the editor header step through the last 64 edits. A slider or arrow drag counts as one edit. **Ctrl+Z** undoes and **Ctrl+Y** or **Ctrl+Shift+Z** redoes (on Mac, **Cmd+Z** and **Cmd+Shift+Z**), including while a gesture loops. Opening a patch starts a fresh history.
-6. Open **Patch** in the bottom strip. **Save patch as** (**Ctrl+S** or **Cmd+S** on Mac) stores the three pattern banks and their selected slots, the palette,
-   cycle settings, active pattern, symmetry selection, burst timing and smoothing delay in a named `.tripatch` file. **Open patch**
+6. Open **Files** in the bottom strip. **Save patch as** (**Ctrl+S** or **Cmd+S** on Mac) stores the three pattern banks and their selected slots, the palette,
+   cycle settings, active pattern, symmetry selection, burst timing and smoothing delay in a named `.tripatch` file. **Open patch or Atari file...**
    (**Ctrl+O** or **Cmd+O** on Mac) recalls them. A recorded gesture stays in the session, so you can audition patches with the same stroke.
    Older patches open with their patterns in slot 1 of each bank.
 

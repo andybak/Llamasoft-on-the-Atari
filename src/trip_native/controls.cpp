@@ -24,7 +24,7 @@ constexpr SDL_Color points[] = {
 constexpr int line_minimum[] = {1, 0, 1};
 constexpr int line_maximum[] = {LinePattern::kMaxLength, LinePattern::kMaxTrailback, 12};
 constexpr float step_track_width = 150;
-enum DockItem { Pattern, Palette, Mirror, Loop, Files, Screen, Count };
+enum DockItem { Pattern, Palette, Mirror, Loop, Instruments, Scripts, Files, Screen, Count };
 constexpr const char* point_actions[] = {"Add", "Duplicate", "Remove", "Rotate"};
 SDL_FRect PointAction(float x, int i) {
   constexpr float edges[] = {0, 37, 99, 156, 211};
@@ -182,8 +182,9 @@ float Controls::PanelWidth() const {
              : side;
 }
 bool Controls::PanelHasUndo() const {
-  return panel_ != Panel::None && panel_ != Panel::Scripts && panel_ != Panel::Scope &&
-         panel_ != Panel::Starfield && panel_ != Panel::Video && panel_ != Panel::Waves;
+  return panel_ != Panel::None && panel_ != Panel::Files && panel_ != Panel::Instruments &&
+         panel_ != Panel::Scripts && panel_ != Panel::Scope && panel_ != Panel::Starfield &&
+         panel_ != Panel::Video && panel_ != Panel::Waves;
 }
 SDL_FRect Controls::Grid() const {
   const float size = std::clamp(height_ - dock - 268, 100.f, side - 40);
@@ -204,8 +205,10 @@ int Controls::SelectedDecayMark(const Patterns& patterns) const {
   return it == pts.end() ? -1 : int(it - pts.begin());
 }
 SDL_FRect Controls::DockItem(int i) const {
-  constexpr float bounds[] = {0, .25f, .44f, .58f, .72f, .86f, 1};
-  return {width_ * bounds[i], height_ - dock, width_ * (bounds[i + 1] - bounds[i]), dock};
+  // Edges in logical pixels at the minimum window width.
+  constexpr int edges[Count + 1] = {0, 160, 226, 328, 433, 525, 609, 675, 760};
+  const float scale = width_ / edges[Count];
+  return {scale * edges[i], height_ - dock, scale * (edges[i + 1] - edges[i]), dock};
 }
 // Leave room to grab the origin handle at the edge of large Atari patterns.
 static float OriginUnit(float grid_size, int radius) {
@@ -409,6 +412,27 @@ void Controls::DrawThumbnail(const KmlBinding& bind, SDL_FRect box) {
     }
   }
 }
+void Controls::InstrumentMenu(const SDL_FPoint* press) {
+  const float x = width_ - PanelWidth() + 20;
+  auto button = [&](int row, const char* label) {
+    return LiveButton(press, {x, 50.f + 44 * row, side - 40, 35}, label);
+  };
+  if (button(0, "Sillyscope")) OpenScope();
+  if (button(1, "Starfield")) OpenStarfield();
+  if (button(2, "Waveform Builder")) OpenWaves(WavePage::Draw);
+  if (button(3, "Oscillator FX")) OpenWaves(WavePage::Routing);
+  if (button(4, "Video Sequencer")) panel_ = Panel::Video;
+}
+
+void Controls::FilePanel(const SDL_FPoint* press, SDL_Window* window) {
+  const float x = width_ - PanelWidth() + 20;
+  if (LiveButton(press, {x, 50, side - 40, 35}, "Open patch or Atari file...", false, !dialog_.valid()))
+    BrowsePatch(window, false);
+  if (LiveButton(press, {x, 94, side - 40, 35}, "Save patch as...", false, !dialog_.valid()))
+    BrowsePatch(window, true);
+  if (!press) Text(x, 142, patch_status_, 14, muted);
+}
+
 void Controls::ScriptPanel(float left, const SDL_FPoint* press, SDL_Window* window) {
   const float x = left + 16, width = PanelWidth() - 32;
   auto button = [&](float dx, float y, float w, const char* label, bool active = false, bool enabled = true) {
@@ -1512,21 +1536,22 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
   Line(left, 0, left, height_ - dock, edge);
   const bool decay = effect == Effect::Decay;
   Text(x, 13,
-       panel_ == Panel::Bank        ? "Bank"
-       : panel_ == Panel::Rotation  ? "Rotate"
-       : panel_ == Panel::Symmetry  ? "Symmetry"
-       : panel_ == Panel::Timing    ? "Timing"
-       : panel_ == Panel::Levels    ? "Levels"
-       : panel_ == Panel::Scripts   ? "KML example browser"
-       : panel_ == Panel::Scope     ? "Sillyscope"
-       : panel_ == Panel::Starfield ? "Starfield"
-       : panel_ == Panel::Video     ? "Video Sequencer"
-       : panel_ == Panel::Waves     ? (wave_page_ == WavePage::Draw ? "Waveform Builder" : "Oscillator FX")
-       : panel_ == Panel::Files     ? "Files"
-       : panel_ == Panel::Palette   ? "Palette"
-       : effect == Effect::Line     ? "Line"
-       : decay                      ? "Decay"
-                                    : "Expandor",
+       panel_ == Panel::Bank          ? "Bank"
+       : panel_ == Panel::Rotation    ? "Rotate"
+       : panel_ == Panel::Symmetry    ? "Symmetry"
+       : panel_ == Panel::Timing      ? "Timing"
+       : panel_ == Panel::Levels      ? "Levels"
+       : panel_ == Panel::Scripts     ? "Scripts & Examples"
+       : panel_ == Panel::Instruments ? "Instruments"
+       : panel_ == Panel::Scope       ? "Sillyscope"
+       : panel_ == Panel::Starfield   ? "Starfield"
+       : panel_ == Panel::Video       ? "Video Sequencer"
+       : panel_ == Panel::Waves       ? (wave_page_ == WavePage::Draw ? "Waveform Builder" : "Oscillator FX")
+       : panel_ == Panel::Files       ? "Files"
+       : panel_ == Panel::Palette     ? "Palette"
+       : effect == Effect::Line       ? "Line"
+       : decay                        ? "Decay"
+                                      : "Expandor",
        panel_ == Panel::Symmetry ? 20 : 23, ink);
   if (decay && panel_ == Panel::Pattern) Text(left + 79, 18, "Levels", 13, accent);
   if (PanelHasUndo()) {
@@ -1590,20 +1615,12 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
     ScriptPanel(left, nullptr, nullptr);
     return;
   }
+  if (panel_ == Panel::Instruments) {
+    InstrumentMenu(nullptr);
+    return;
+  }
   if (panel_ == Panel::Files) {
-    Fill({x, 45, side - 40, 34}, dock_bg);
-    Text(x + 12, 51, "Video Sequencer", 15, ink);
-    Fill({x, 87, side - 40, 38}, dock_bg);
-    Text(x + 12, 94, "Open patch or KML...", 16, dialog_.valid() ? dim : ink);
-    Fill({x, 135, side - 40, 38}, dock_bg);
-    Text(x + 12, 142, "Save patch as...", 16, dialog_.valid() ? dim : ink);
-    Text(x, 185, patch_status_, 14, muted);
-    Fill({x, 215, side - 40, 38}, dock_bg);
-    Text(x + 12, 222, "KML scripts and examples", 15, accent);
-    LiveButton(nullptr, {x, 260, 99, 38}, "Live Sillyscope");
-    LiveButton(nullptr, {x + 103, 260, 105, 38}, "Waveform Builder");
-    LiveButton(nullptr, {x, 305, 99, 38}, "Live Starfield");
-    LiveButton(nullptr, {x + 103, 305, 105, 38}, "Oscillator FX");
+    FilePanel(nullptr, nullptr);
     return;
   }
   if (panel_ == Panel::Palette) {
@@ -1814,10 +1831,27 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
   const float y = height_ - dock;
   Fill({0, y, width_, dock}, dock_bg);
   Line(0, y, width_, y, edge);
-  const char* labels[] = {"Pattern", "Palette", "Symmetry", "Gesture", "Files", "Display"};
+  const char* labels[Count] = {
+      "Pattern", "Palette", "Symmetry", "Gesture", "Instruments", "Scripts & Examples", "Files", "Display"};
   for (int i = 0; i < Count; ++i) {
     auto b = DockItem(i);
     if (i) Line(b.x, y + 10, b.x, y + dock - 10, edge);
+    if (i == Instruments || i == Scripts || i == Files) {
+      const bool active =
+          i == Instruments ? (panel_ == Panel::Instruments || panel_ == Panel::Scope ||
+                              panel_ == Panel::Starfield || panel_ == Panel::Waves || panel_ == Panel::Video)
+          : i == Scripts   ? panel_ == Panel::Scripts
+                           : panel_ == Panel::Files;
+      const auto colour = active ? accent : ink;
+      if (i == Scripts && b.w < 137) {
+        Text(b.x + 10, y + 12, "Scripts &", 15, colour);
+        Text(b.x + 10, y + 32, "Examples", 15, colour);
+      } else {
+        Text(b.x + 10, y + 23, labels[i], 15, colour);
+      }
+      if (active) Fill({b.x + 10, y + 55, b.w - 20, 2}, accent);
+      continue;
+    }
     Text(b.x + 12, y + 7, labels[i], 12, muted);
     if (i == Pattern) {
       const float tx = b.x + b.w - 74;
@@ -1837,11 +1871,6 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
       Fill({tx, y + 3, 46, 21}, panel_ == Panel::Timing ? edge : field);
       Text(tx + 5, y + 5, "Timing", 12, panel_ == Panel::Timing ? accent : ink);
     }
-    if (i == Files) {
-      const float tx = b.x + b.w - 52;
-      Fill({tx, y + 3, 46, 21}, panel_ == Panel::Video ? edge : field);
-      Text(tx + 5, y + 5, "VSEQ", 12, panel_ == Panel::Video ? accent : ink);
-    }
     const float x = b.x + 12;
     if (i == Pattern) {
       const char* names[] = {"Decay", "Expandor", "Line"};
@@ -1858,7 +1887,6 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
       for (int j = 0; j < 15; ++j) Fill({x + j * sw, y + 34, sw + .4f, 12}, shown[j + 1]);
     } else {
       const char* value = i == Mirror   ? (mirror ? SymmetryName(symmetry_mask) : "Off")
-                          : i == Files  ? "Open / Save"
                           : i == Screen ? (fullscreen ? "Windowed" : "Fullscreen")
                                         : (gesture.Recording() ? "Recording"
                                            : gesture.Looping() ? "Stop loop"
@@ -1924,11 +1952,15 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
         else
           gesture.Toggle(now);
         break;
+      case Instruments:
+        panel_ = panel_ == Panel::Instruments ? Panel::None : Panel::Instruments;
+        break;
+      case Scripts:
+        panel_ = panel_ == Panel::Scripts ? Panel::None : Panel::Scripts;
+        if (panel_ == Panel::Scripts && scripts.name.empty()) scripts.LoadExample(0);
+        break;
       case Files:
-        if (Inside(x, y, {b.x + b.w - 55, b.y, 55, 27}))
-          panel_ = panel_ == Panel::Video ? Panel::None : Panel::Video;
-        else
-          panel_ = panel_ == Panel::Files ? Panel::None : Panel::Files;
+        panel_ = panel_ == Panel::Files ? Panel::None : Panel::Files;
         break;
       case Screen:
         SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
@@ -2011,33 +2043,12 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
     ScriptPanel(left, &press, window);
     return true;
   }
-  if (panel_ == Panel::Files) {
-    if (Inside(x, y, {left + 20, 45, side - 40, 34})) {
-      panel_ = Panel::Video;
-      return true;
-    }
-    if (Inside(x, y, {left + 123, 260, 105, 38})) {
-      OpenWaves(WavePage::Draw);
-      return true;
-    }
-    if (Inside(x, y, {left + 123, 305, 105, 38})) {
-      OpenWaves(WavePage::Routing);
-      return true;
-    }
-    if (Inside(x, y, {left + 20, 305, 99, 38})) {
-      OpenStarfield();
-      return true;
-    }
-    if (Inside(x, y, {left + 20, 260, 99, 38})) {
-      OpenScope();
-      return true;
-    }
-    if (Inside(x, y, {left + 20, 215, side - 40, 38})) {
-      panel_ = Panel::Scripts;
-      if (scripts.name.empty()) scripts.LoadExample(0);
-    }
-    if (Inside(x, y, {left + 20, 87, side - 40, 38})) BrowsePatch(window, false);
-    if (Inside(x, y, {left + 20, 135, side - 40, 38})) BrowsePatch(window, true);
+  if (panel_ == Panel::Files || panel_ == Panel::Instruments) {
+    SDL_FPoint press{x, y};
+    if (panel_ == Panel::Files)
+      FilePanel(&press, window);
+    else
+      InstrumentMenu(&press);
     return true;
   }
   if (panel_ == Panel::Palette) {
