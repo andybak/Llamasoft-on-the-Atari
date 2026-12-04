@@ -175,7 +175,9 @@ SDL_FRect Controls::Canvas() const {
   return {0, 0, std::max(1.f, width_ - (visible_ && panel_ != Panel::None ? PanelWidth() : 0)),
           std::max(1.f, height_ - (visible_ ? dock : 0))};
 }
-float Controls::PanelWidth() const { return panel_ == Panel::Scripts || panel_ == Panel::Scope ? 344.f : side; }
+float Controls::PanelWidth() const {
+  return panel_ == Panel::Scripts || panel_ == Panel::Scope || panel_ == Panel::Starfield ? 344.f : side;
+}
 SDL_FRect Controls::Grid() const {
   const float size = std::clamp(height_ - dock - 268, 100.f, side - 40);
   return {width_ - side / 2 - size / 2, 80, size, size};
@@ -427,19 +429,23 @@ void Controls::ScriptPanel(float left, const SDL_FPoint* press, SDL_Window* wind
       return;
     }
   }
-  if (button(0, 80, 74, "Open...")) {
+  if (button(0, 80, 51, "Open...")) {
     BrowsePatch(window, false);
     return;
   }
-  if (button(78, 80, 78, "Edit bank")) {
+  if (button(54, 80, 66, "Edit bank")) {
     scripts.Edit(window);
     return;
   }
-  if (button(160, 80, 80, "Sillyscope")) {
+  if (button(123, 80, 70, "Sillyscope")) {
     OpenScope();
     return;
   }
-  if (button(width - 65, 80, 65, "Unload", false, !scripts.name.empty())) {
+  if (button(196, 80, 64, "Starfield")) {
+    OpenStarfield();
+    return;
+  }
+  if (button(263, 80, width - 263, "Unload", false, !scripts.name.empty())) {
     scripts.Unload();
     return;
   }
@@ -506,7 +512,21 @@ constexpr ScopeSlider scope_sliders[] = {{ScopeField::XSweep, "X sweep", -128, 1
                                          {ScopeField::XPhase, "X phase", 0, 255},
                                          {ScopeField::YPhase, "Y phase", 0, 255},
                                          {ScopeField::Trail, "Trail length", 2, 256}};
-constexpr float scope_track_x = 111, scope_track_w = 142;
+struct StarSlider {
+  StarParam field;
+  const char* name;
+  int low, high;
+};
+constexpr StarSlider star_sliders[] = {
+    {StarParam::Interval, "Interval", 1, 50},      {StarParam::VelocityX, "X velocity", -64, 64},
+    {StarParam::VelocityY, "Y velocity", -64, 64}, {StarParam::VelocityZ, "Z velocity", -256, 256},
+    {StarParam::Spin, "Spin", -128, 127},          {StarParam::Trail, "Trail length", 0, 7},
+    {StarParam::Width, "Star width", 1, 8},        {StarParam::Height, "Star height", 1, 8}};
+constexpr float live_track_x = 111, live_track_w = 142;
+int LiveSliderValue(float x, float left, int low, int high) {
+  float fraction = std::clamp((x - left - live_track_x) / live_track_w, 0.f, 1.f);
+  return low + int(std::round(fraction * (high - low)));
+}
 }  // namespace
 
 void Controls::OpenScope() {
@@ -522,28 +542,49 @@ void Controls::OpenScope() {
 
 void Controls::MoveScopeSlider(float x) {
   const auto& slider = scope_sliders[scope_slider_];
-  float start = width_ - PanelWidth() + 16 + scope_track_x;
-  float fraction = std::clamp((x - start) / scope_track_w, 0.f, 1.f);
   scripts.SetScopeValue(scope_trace_, slider.field,
-                        slider.low + int(std::round(fraction * (slider.high - slider.low))));
+                        LiveSliderValue(x, width_ - PanelWidth() + 16, slider.low, slider.high));
+}
+
+bool Controls::LiveButton(const SDL_FPoint* press, SDL_FRect box, const char* label, bool active,
+                          bool enabled) {
+  if (press) return enabled && Inside(press->x, press->y, box);
+  Fill(box, active ? edge : dock_bg);
+  Text(box.x + 7, box.y + 3, label, 13, !enabled ? dim : active ? accent : ink);
+  if (active) Fill({box.x, box.y + box.h - 2, box.w, 2}, accent);
+  return false;
+}
+
+std::optional<int> Controls::LiveSlider(const SDL_FPoint* press, float x, float y, const char* label, int low,
+                                        int high, int value, bool edited, Drag drag, int& selected,
+                                        int index) {
+  if (!press) {
+    Text(x, y + 1, label, 14, edited ? accent : ink);
+    float fill = live_track_w * (std::clamp(value, low, high) - low) / (high - low);
+    Fill({x + live_track_x, y + 10, live_track_w, 2}, edge);
+    Fill({x + live_track_x, y + 10, fill, 2}, accent);
+    Dot(renderer_, x + live_track_x + fill, y + 11, 4, accent);
+    Text(x + 284, y + 1, std::to_string(value).c_str(), 13, muted);
+  }
+  if (LiveButton(press, {x + 82, y, 22, 22}, "-")) return std::clamp(value - 1, low, high);
+  if (LiveButton(press, {x + 257, y, 22, 22}, "+")) return std::clamp(value + 1, low, high);
+  if (press && Inside(press->x, press->y, {x + live_track_x - 5, y, live_track_w + 9, 23})) {
+    drag_ = drag;
+    selected = index;
+    return LiveSliderValue(press->x, x, low, high);
+  }
+  return std::nullopt;
 }
 
 void Controls::ScopePanel(const SDL_FPoint* press) {
   const float x = width_ - PanelWidth() + 16;
   auto hit = [&](SDL_FRect box) { return press && Inside(press->x, press->y, box); };
-  auto button = [&](SDL_FRect box, const char* label, bool active = false, bool enabled = true) {
-    if (press) return enabled && hit(box);
-    Fill(box, active ? edge : dock_bg);
-    Text(box.x + 7, box.y + 3, label, 13, !enabled ? dim : active ? accent : ink);
-    if (active) Fill({box.x, box.y + box.h - 2, box.w, 2}, accent);
-    return false;
-  };
-  if (button({x + 192, 14, 74, 25}, "Examples")) {
+  if (LiveButton(press, {x + 192, 14, 74, 25}, "Examples")) {
     panel_ = Panel::Scripts;
     return;
   }
   for (int i = 0; i < 2; ++i) {
-    if (button({x + 66 * i, 52, 62, 26}, i == 0 ? "Trace 1" : "Trace 2", scope_trace_ == i)) {
+    if (LiveButton(press, {x + 66 * i, 52, 62, 26}, i == 0 ? "Trace 1" : "Trace 2", scope_trace_ == i)) {
       scope_trace_ = i;
       return;
     }
@@ -551,9 +592,9 @@ void Controls::ScopePanel(const SDL_FPoint* press) {
   const int trace = scope_trace_;
   bool enabled = scripts.ScopeValue(trace, ScopeField::Enabled) != 0;
   bool lines = scripts.ScopeValue(trace, ScopeField::Laser) != 0;
-  if (button({x + 157, 52, 68, 26}, enabled ? "On" : "Off", enabled))
+  if (LiveButton(press, {x + 157, 52, 68, 26}, enabled ? "On" : "Off", enabled))
     scripts.SetScopeValue(trace, ScopeField::Enabled, !enabled);
-  if (button({x + 230, 52, 82, 26}, lines ? "Lines" : "Dots", lines))
+  if (LiveButton(press, {x + 230, 52, 82, 26}, lines ? "Lines" : "Dots", lines))
     scripts.SetScopeValue(trace, ScopeField::Laser, !lines);
 
   for (int axis = 0; axis < 2; ++axis) {
@@ -586,26 +627,10 @@ void Controls::ScopePanel(const SDL_FPoint* press) {
     const auto& slider = scope_sliders[i];
     const float y = 164 + i * step;
     const int value = scripts.ScopeValue(trace, slider.field);
-    if (!press) {
-      Text(x, y + 1, slider.name, 14, scripts.ScopeEdited(trace, slider.field) ? accent : ink);
-      const float fill = scope_track_w * (value - slider.low) / (slider.high - slider.low);
-      Fill({x + scope_track_x, y + 10, scope_track_w, 2}, edge);
-      Fill({x + scope_track_x, y + 10, fill, 2}, accent);
-      Dot(renderer_, x + scope_track_x + fill, y + 11, 4, accent);
-      Text(x + 284, y + 1, std::to_string(value).c_str(), 13, muted);
-    }
-    if (button({x + 82, y, 22, 22}, "-")) {
-      scripts.SetScopeValue(trace, slider.field, std::max(slider.low, value - 1));
-      return;
-    }
-    if (button({x + 257, y, 22, 22}, "+")) {
-      scripts.SetScopeValue(trace, slider.field, std::min(slider.high, value + 1));
-      return;
-    }
-    if (hit({x + scope_track_x - 5, y, scope_track_w + 9, 23})) {
-      scope_slider_ = i;
-      drag_ = Drag::ScopeSlider;
-      MoveScopeSlider(press->x);
+    if (auto edit =
+            LiveSlider(press, x, y, slider.name, slider.low, slider.high, value,
+                       scripts.ScopeEdited(trace, slider.field), Drag::ScopeSlider, scope_slider_, i)) {
+      scripts.SetScopeValue(trace, slider.field, *edit);
       return;
     }
   }
@@ -627,8 +652,91 @@ void Controls::ScopePanel(const SDL_FPoint* press) {
   bool edited = false;
   for (int field = 0; field < int(ScopeField::Count); ++field)
     edited |= scripts.ScopeEdited(trace, ScopeField(field));
-  if (button({x, y + 34, 95, 25}, "Follow KML", false, edited)) scripts.FollowScope(trace);
+  if (LiveButton(press, {x, y + 34, 95, 25}, "Follow KML", false, edited)) scripts.FollowScope(trace);
   if (!press) Text(x + 104, y + 38, edited ? "Live edits on this trace" : "Following KML", 12, muted);
+}
+
+void Controls::OpenStarfield() { panel_ = scripts.OpenStarfield() ? Panel::Starfield : Panel::Scripts; }
+
+void Controls::MoveStarOrigin(float x, float y) {
+  const auto canvas = Canvas();
+  scripts.SetStarValue(StarParam::OriginX, std::clamp(int(x * 320 / canvas.w), 0, 319));
+  scripts.SetStarValue(StarParam::OriginY, std::clamp(int(y * 200 / canvas.h), 0, 199));
+}
+
+void Controls::MoveStarSlider(float x) {
+  const auto& slider = star_sliders[star_slider_];
+  scripts.SetStarValue(slider.field, LiveSliderValue(x, width_ - PanelWidth() + 16, slider.low, slider.high));
+}
+
+void Controls::StarPanel(const SDL_FPoint* press) {
+  const float x = width_ - PanelWidth() + 16;
+  if (LiveButton(press, {x + 192, 14, 74, 25}, "Examples")) {
+    panel_ = Panel::Scripts;
+    return;
+  }
+  if (LiveButton(press, {x, 49, 99, 26}, "Start emission", scripts.StarEmitting()))
+    scripts.SetStarEmission(true);
+  if (LiveButton(press, {x + 103, 49, 99, 26}, "Stop emission")) scripts.SetStarEmission(false);
+  if (LiveButton(press, {x + 226, 49, 86, 26}, "Clear stars")) scripts.ClearStars();
+  if (LiveButton(press, {x, 87, 85, 26}, "Motion", !star_appearance_)) star_appearance_ = false;
+  if (LiveButton(press, {x + 89, 87, 108, 26}, "Colour & trail", star_appearance_)) star_appearance_ = true;
+
+  const float step = std::clamp((height_ - dock - 216.f) / 5, 26.f, 40.f);
+  if (!star_appearance_) {
+    int ox = scripts.StarValue(StarParam::OriginX), oy = scripts.StarValue(StarParam::OriginY);
+    if (!press) {
+      auto position = [](int v) { return v == -1 ? std::string("random") : std::to_string(v); };
+      std::string origin = "Emitter  " + position(ox) + ", " + position(oy);
+      Text(x, 122, origin.c_str(), 14, ink);
+      Text(x, 146, "Drag on the canvas to place the emitter.", 13, muted);
+      if (ox >= 0 && ox <= 319 && oy >= 0 && oy <= 199 && scripts.StarEdited(StarParam::OriginX)) {
+        const auto canvas = Canvas();
+        float cx = (ox + .5f) * canvas.w / 320, cy = (oy + .5f) * canvas.h / 200;
+        Line(std::max(0.f, cx - 7), cy, std::min(canvas.w - 1, cx + 7), cy, muted);
+        Line(cx, std::max(0.f, cy - 7), cx, std::min(canvas.h - 1, cy + 7), muted);
+      }
+    }
+    if (LiveButton(press, {x + 221, 119, 91, 25}, "Scatter", ox == -1 && oy == -1)) {
+      scripts.SetStarValue(StarParam::OriginX, -1);
+      scripts.SetStarValue(StarParam::OriginY, -1);
+    }
+  }
+  int first = star_appearance_ ? 5 : 0, end = star_appearance_ ? int(std::size(star_sliders)) : 5;
+  for (int i = first; i < end; ++i) {
+    const auto& slider = star_sliders[i];
+    float y = (star_appearance_ ? 126.f : 170.f) + (i - first) * step;
+    if (auto edit =
+            LiveSlider(press, x, y, slider.name, slider.low, slider.high, scripts.StarValue(slider.field),
+                       scripts.StarEdited(slider.field), Drag::StarSlider, star_slider_, i)) {
+      scripts.SetStarValue(slider.field, *edit);
+      return;
+    }
+  }
+  if (star_appearance_) {
+    const auto colours = scripts.Displayed(palette.colours);
+    for (int row = 0; row < 2; ++row) {
+      StarParam field = row == 0 ? StarParam::FirstColour : StarParam::LastColour;
+      float y = 137 + 3 * step + row * 32;
+      if (!press)
+        Text(x, y + 2, row == 0 ? "Colour from" : "Colour to", 14, scripts.StarEdited(field) ? accent : ink);
+      for (int i = 0; i < 16; ++i) {
+        SDL_FRect box{x + 88 + i * 14.f, y, 14, 23};
+        if (press && Inside(press->x, press->y, box)) {
+          scripts.SetStarValue(field, i);
+          return;
+        }
+        if (!press) {
+          Fill({box.x, y, 13, 18}, colours[i]);
+          if (scripts.StarValue(field) == i) Fill({box.x, y + 20, 13, 3}, ink);
+        }
+      }
+    }
+  }
+  float bottom = 173 + 5 * step;
+  bool edited = scripts.HasStarEdits();
+  if (LiveButton(press, {x, bottom, 95, 25}, "Follow KML", false, edited)) scripts.FollowStarfield();
+  if (!press) Text(x + 103, bottom + 4, edited ? "Live starfield edits" : "Following KML", 12, muted);
 }
 
 void Controls::DrawLevelThumbnail(const Patterns& patterns, int level, SDL_FRect bounds) {
@@ -1049,27 +1157,32 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
   Line(left, 0, left, height_ - dock, edge);
   const bool decay = effect == Effect::Decay;
   Text(x, 13,
-       panel_ == Panel::Bank       ? "Bank"
-       : panel_ == Panel::Rotation ? "Rotate"
-       : panel_ == Panel::Symmetry ? "Symmetry"
-       : panel_ == Panel::Timing   ? "Timing"
-       : panel_ == Panel::Levels   ? "Levels"
-       : panel_ == Panel::Scripts  ? "KML example browser"
-       : panel_ == Panel::Scope    ? "Sillyscope"
-       : panel_ == Panel::Files    ? "Files"
-       : panel_ == Panel::Palette  ? "Palette"
-       : effect == Effect::Line    ? "Line"
-       : decay                     ? "Decay"
-                                   : "Expandor",
+       panel_ == Panel::Bank        ? "Bank"
+       : panel_ == Panel::Rotation  ? "Rotate"
+       : panel_ == Panel::Symmetry  ? "Symmetry"
+       : panel_ == Panel::Timing    ? "Timing"
+       : panel_ == Panel::Levels    ? "Levels"
+       : panel_ == Panel::Scripts   ? "KML example browser"
+       : panel_ == Panel::Scope     ? "Sillyscope"
+       : panel_ == Panel::Starfield ? "Starfield"
+       : panel_ == Panel::Files     ? "Files"
+       : panel_ == Panel::Palette   ? "Palette"
+       : effect == Effect::Line     ? "Line"
+       : decay                      ? "Decay"
+                                    : "Expandor",
        panel_ == Panel::Symmetry ? 20 : 23, ink);
   if (decay && panel_ == Panel::Pattern) Text(left + 79, 18, "Levels", 13, accent);
-  if (panel_ != Panel::Scripts && panel_ != Panel::Scope) {
+  if (panel_ != Panel::Scripts && panel_ != Panel::Scope && panel_ != Panel::Starfield) {
     Text(width_ - 123, 18, "Undo", 13, undo_.empty() ? dim : ink);
     Text(width_ - 83, 18, "Redo", 13, redo_.empty() ? dim : ink);
   }
   Line(width_ - 32, 22, width_ - 22, 32, muted);
   Line(width_ - 22, 22, width_ - 32, 32, muted);
   const auto g = Grid();
+  if (panel_ == Panel::Starfield) {
+    StarPanel(nullptr);
+    return;
+  }
   if (panel_ == Panel::Scope) {
     ScopePanel(nullptr);
     return;
@@ -1123,6 +1236,8 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
     Text(x + 12, 222, "KML scripts and examples", 15, accent);
     Fill({x, 260, side - 40, 38}, dock_bg);
     Text(x + 12, 267, "Live Sillyscope", 15, ink);
+    Fill({x, 305, side - 40, 38}, dock_bg);
+    Text(x + 12, 312, "Live Starfield", 15, ink);
     return;
   }
   if (panel_ == Panel::Palette) {
@@ -1383,7 +1498,7 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
                                             : ink);
     }
   }
-  if (help || (gesture.Empty() && panel_ != Panel::Scope)) {
+  if (help || (gesture.Empty() && panel_ != Panel::Scope && panel_ != Panel::Starfield)) {
     Text(18, 14, "Hold left mouse to paint", 16, muted);
     if (help) {
       Text(18, 40, "1 / 2 / 3   Pattern       L   Loop       M   Mirror", 14, muted);
@@ -1396,9 +1511,14 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
 
 bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, double now, SDL_Window* window) {
   bool filling_gradient = std::exchange(gradient_armed_, false);
+  if (EditingStars() && Inside(x, y, Canvas())) {
+    drag_ = Drag::StarOrigin;
+    MoveStarOrigin(x, y);
+    return true;
+  }
   if (!visible_ || Inside(x, y, Canvas())) return false;
   if (panel_ != Panel::None && panel_ != Panel::Scripts && panel_ != Panel::Scope &&
-      Inside(x, y, {width_ - 131, 8, 87, 38})) {
+      panel_ != Panel::Starfield && Inside(x, y, {width_ - 131, 8, 87, 38})) {
     UndoRedo(patterns, x >= width_ - 91);
     return true;
   }
@@ -1448,6 +1568,11 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   if (panel_ == Panel::Scope) {
     SDL_FPoint press{x, y};
     ScopePanel(&press);
+    return true;
+  }
+  if (panel_ == Panel::Starfield) {
+    SDL_FPoint press{x, y};
+    StarPanel(&press);
     return true;
   }
   if (panel_ == Panel::Pattern && effect == Effect::Decay && Inside(x, y, {left + 74, 8, 42, 35})) {
@@ -1501,6 +1626,10 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
     return true;
   }
   if (panel_ == Panel::Files) {
+    if (Inside(x, y, {left + 20, 305, side - 40, 38})) {
+      OpenStarfield();
+      return true;
+    }
     if (Inside(x, y, {left + 20, 260, side - 40, 38})) {
       OpenScope();
       return true;
@@ -1632,6 +1761,14 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   return true;
 }
 void Controls::Move(float x, float y, Patterns& patterns) {
+  if (drag_ == Drag::StarOrigin) {
+    MoveStarOrigin(x, y);
+    return;
+  }
+  if (drag_ == Drag::StarSlider) {
+    MoveStarSlider(x);
+    return;
+  }
   if (drag_ == Drag::ScopeSlider) {
     MoveScopeSlider(x);
     return;

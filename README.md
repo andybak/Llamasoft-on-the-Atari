@@ -252,6 +252,12 @@ Expandor motion interpolated between steps. The native player runs KML on eight 
 2. Select **Trace 1** or **Trace 2**. The highlighted X and Y waveforms and slider values show the current settings. Try increasing **Trail length**, then change **X sweep** to see how the path changes. The **−** and **+** buttons step by one.
 3. Pick a colour or switch between **Dots** and **Lines**. Each adjustment takes control of that setting while KML continues driving the others. **Follow KML** releases all live edits on the selected trace. Live edits last until you release them, stop playback, or load another bank.
 
+#### Live Starfield
+
+1. Open **Files → Live Starfield** to start a fresh starfield with no bank loaded. To edit an original example, open **KML scripts and examples → DEMO2**, press **Z** for **Sine-wave star trail**, then click **Starfield**.
+2. Drag anywhere on the canvas to place the emitter. **Scatter** gives new stars random starting positions. Under **Motion**, change the X, Y and Z velocities or **Spin**. **Interval** sets the time between automatic emissions in 20 ms ticks.
+3. Under **Colour & trail**, choose the first and last palette colours, trail length, and star dimensions. **Stop emission** lets existing stars finish. **Clear stars** removes them immediately. **Follow KML** gives control of the settings back to the running program.
+
 #### Painting and pattern controls
 
 1. Hold the left mouse button and move to paint. Release it and click **Loop last** (or press **L**).

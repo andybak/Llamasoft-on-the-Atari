@@ -40,6 +40,7 @@ class Controls : public InstrumentSettings {
   void ToggleUI();
   void ToggleTiming();
   SDL_FRect Canvas() const;
+  bool EditingStars() const { return visible_ && panel_ == Panel::Starfield; }
   bool help = false;
   void BeginEdit(const Patterns& patterns);
   void EndEdit(const Patterns& patterns);
@@ -55,7 +56,20 @@ class Controls : public InstrumentSettings {
   };
   std::optional<EditState> before_edit_;
   std::deque<EditState> undo_, redo_;
-  enum class Panel { None, Pattern, Palette, Files, Levels, Timing, Symmetry, Rotation, Bank, Scripts, Scope };
+  enum class Panel {
+    None,
+    Pattern,
+    Palette,
+    Files,
+    Levels,
+    Timing,
+    Symmetry,
+    Rotation,
+    Bank,
+    Scripts,
+    Scope,
+    Starfield
+  };
   enum class Drag {
     None,
     LineSlider,
@@ -70,7 +84,9 @@ class Controls : public InstrumentSettings {
     Channel,
     Range,
     Speed,
-    ScopeSlider
+    ScopeSlider,
+    StarSlider,
+    StarOrigin
   };
   void Text(float x, float y, const char* value, float size, SDL_Color colour);
   void Fill(SDL_FRect rect, SDL_Color colour);
@@ -128,6 +144,16 @@ class Controls : public InstrumentSettings {
   void ScriptPanel(float left, const SDL_FPoint* press, SDL_Window* window);
   void OpenScope();
   void ScopePanel(const SDL_FPoint* press);
+  void OpenStarfield();
+  void StarPanel(const SDL_FPoint* press);
+  void MoveStarSlider(float x);
+  void MoveStarOrigin(float x, float y);
+  bool LiveButton(const SDL_FPoint* press, SDL_FRect box, const char* label, bool active = false,
+                  bool enabled = true);
+  std::optional<int> LiveSlider(const SDL_FPoint* press, float x, float y, const char* name, int low,
+                                int high, int value, bool edited, Drag drag, int& selected, int index);
+  bool star_appearance_ = false;
+  int star_slider_ = 0;
   void MoveScopeSlider(float x);
   int scope_trace_ = 0, scope_slider_ = 0;
   SDL_Point rotation_pivot_{};

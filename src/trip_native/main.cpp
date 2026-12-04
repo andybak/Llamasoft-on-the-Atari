@@ -43,6 +43,7 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
     trip_native::LoadStartupPatterns(controls.scripts.directory, patterns);
   }
   double script_clock = 0;
+  SDL_Point script_pointer{160, 100};
   std::vector<Mark> marks;
   constexpr double tick = trip_native::Gesture::tick;
   double next_emit = 0, previous = SDL_GetTicksNS() / 1e9;
@@ -204,8 +205,8 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
     float pointerX, pointerY;
     SDL_GetMouseState(&pointerX, &pointerY);
     const auto view = controls.Canvas();
-    bool show = controls.scripts.name.empty() || controls.scripts.CursorVisible() || pointerX >= view.w ||
-                pointerY >= view.h;
+    bool show = controls.EditingStars() || controls.scripts.name.empty() ||
+                controls.scripts.CursorVisible() || pointerX >= view.w || pointerY >= view.h;
     if (show != SDL_CursorVisible()) {
       if (show)
         SDL_ShowCursor();
@@ -225,11 +226,15 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
       float mx, my;
       auto mouse = SDL_GetMouseState(&mx, &my);
       int buttons = ((mouse & SDL_BUTTON_LMASK) ? 2 : 0) | ((mouse & SDL_BUTTON_RMASK) ? 1 : 0);
+      // A drag in the instrument panel must not steer a mouse-driven star script.
+      if (!controls.EditingStars() || (mx >= 0 && my >= 0 && mx < canvas.w && my < canvas.h))
+        script_pointer = {std::clamp(int(mx * 320 / canvas.w), 0, 319),
+                          std::clamp(int(my * 200 / canvas.h), 0, 199)};
+      if (controls.EditingStars()) buttons &= ~2;
       script_clock += std::min(elapsed, 0.2);
       while (script_clock >= .02) {
         script_clock -= .02;
-        scripts.Tick(controls, patterns, now - script_clock, std::clamp(int(mx * 320 / canvas.w), 0, 319),
-                     std::clamp(int(my * 200 / canvas.h), 0, 199), buttons);
+        scripts.Tick(controls, patterns, now - script_clock, script_pointer.x, script_pointer.y, buttons);
       }
     } else
       script_clock = 0;

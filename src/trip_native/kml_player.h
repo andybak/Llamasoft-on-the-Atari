@@ -12,6 +12,21 @@
 namespace trip_native {
 class Controls;
 enum class ScopeField { Enabled, Laser, XWave, YWave, XSweep, YSweep, XPhase, YPhase, Trail, Colour, Count };
+// Indices of the original KML star registers in KmlMachine::system.
+enum class StarParam {
+  VelocityX = 3,
+  VelocityY,
+  VelocityZ,
+  Spin,
+  Trail = 9,
+  FirstColour,
+  LastColour,
+  OriginX = 14,
+  OriginY,
+  Interval = 18,
+  Width = 22,
+  Height
+};
 enum class PreviewKind { Scene, Brush, Palette, Strobe, Control };
 struct KmlBinding {
   SDL_Scancode scan;
@@ -40,6 +55,15 @@ class KmlPlayer final : public KmlHost {
   bool LoadFile(const std::filesystem::path& path);
   bool LoadExample(int index);
   bool OpenScope();
+  bool OpenStarfield();
+  int StarValue(StarParam param) const;
+  void SetStarValue(StarParam param, int value) { star_edits_[int(param)] = value; }
+  bool StarEdited(StarParam param) const { return star_edits_[int(param)].has_value(); }
+  bool StarEmitting() const { return emission_edit_.value_or(starfield_); }
+  void SetStarEmission(bool on) { emission_edit_ = on; }
+  void ClearStars() { stars_.clear(); }
+  bool HasStarEdits() const;
+  void FollowStarfield();
   int ScopeValue(int trace, ScopeField field) const;
   bool ScopeEdited(int trace, ScopeField field) const;
   void SetScopeValue(int trace, ScopeField field, int value);
@@ -59,6 +83,7 @@ class KmlPlayer final : public KmlHost {
   int Command(KmlOp op, KmlArgs& args, int channel) override;
 
  private:
+  bool LoadEmptyBank();
   bool Load(std::span<const uint8_t> bytes, std::string title, const std::filesystem::path& dir,
             KmlMedia media, std::span<const uint8_t> macro = {}, bool boot = false);
   bool LoadMacro(const std::filesystem::path& dir, std::span<const uint8_t> bytes);
@@ -107,6 +132,8 @@ class KmlPlayer final : public KmlHost {
     int x, y, z, angle, width, height, colour, low, high, rate, trailLength, age = 0;
     bool bounce = false, expired = false;
     std::deque<SDL_Point> trail;
+    std::optional<SDL_Point> screen_origin;
+    SDL_Point screen_offset{};
   };
   void AddStar();
   void Effects();
@@ -115,6 +142,8 @@ class KmlPlayer final : public KmlHost {
   double now_ = 0;
   std::array<Trace, 2> traces_{};
   std::deque<Star> stars_;
+  std::array<std::optional<int>, int(StarParam::Height) + 1> star_edits_{};
+  std::optional<bool> emission_edit_;
   std::mt19937 random_{std::random_device{}()};
   bool macro_pending_ = false;
   bool starfield_ = false, locked_ = false;

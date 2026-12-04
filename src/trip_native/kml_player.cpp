@@ -251,6 +251,7 @@ void KmlPlayer::Stop() {
   midi_.Close();
   sequence_running_ = false;
   starfield_ = false;
+  FollowStarfield();
   stars_.clear();
   for (auto& t : traces_) {
     t.edits = {};
@@ -258,10 +259,49 @@ void KmlPlayer::Stop() {
     t.points.clear();
   }
 }
+bool KmlPlayer::LoadEmptyBank() {
+  std::vector<uint8_t> bytes;
+  return KmlBank{}.Encode(bytes, machine.error) && Load(bytes, "Untitled", directory, {});
+}
+bool KmlPlayer::OpenStarfield() {
+  if (!name.empty()) return true;
+  if (!LoadEmptyBank()) return false;
+  machine.system[int(StarParam::VelocityX)] = 1;
+  machine.system[int(StarParam::VelocityZ)] = -18;
+  machine.system[int(StarParam::Spin)] = 2;
+  machine.system[int(StarParam::Interval)] = 2;
+  starfield_ = true;
+  return true;
+}
+int KmlPlayer::StarValue(StarParam param) const {
+  if (auto edit = star_edits_[int(param)]) return *edit;
+  int value = machine.system[int(param)];
+  switch (param) {
+    case StarParam::Width:
+    case StarParam::Height:
+      return 1 + (value & 7);
+    case StarParam::Trail:
+      return value & 7;
+    case StarParam::FirstColour:
+    case StarParam::LastColour:
+      return value & 15;
+    case StarParam::Interval:
+      return std::max(1, value);
+    default:
+      return value;
+  }
+}
+bool KmlPlayer::HasStarEdits() const {
+  return emission_edit_.has_value() ||
+         std::any_of(star_edits_.begin(), star_edits_.end(), [](auto value) { return value.has_value(); });
+}
+void KmlPlayer::FollowStarfield() {
+  emission_edit_.reset();
+  star_edits_ = {};
+}
 bool KmlPlayer::OpenScope() {
   if (!name.empty()) return true;
-  std::vector<uint8_t> bytes;
-  if (!KmlBank{}.Encode(bytes, machine.error) || !Load(bytes, "Untitled", directory, {})) return false;
+  if (!LoadEmptyBank()) return false;
   // A fresh instrument also works without a disk wavetable. Keep the loaded
   // shapes when available, otherwise give the eight selectors distinct waves.
   if (std::all_of(waves_.begin() + 1, waves_.end(), [&](const auto& wave) { return wave == waves_[0]; })) {
@@ -537,7 +577,10 @@ void KmlPlayer::AddStar() {
   if (stars_.size() >= 64) return;
   auto& s = machine.system;
   auto randomByte = [&]() { return int(random_() & 255); };
-  int x = s[14] == -1 ? randomByte() + randomByte() : s[14], y = s[15] == -1 ? randomByte() : s[15];
+  int x = StarValue(StarParam::OriginX), y = StarValue(StarParam::OriginY);
+  bool placed = x >= 0 && y >= 0 && StarEdited(StarParam::OriginX) && StarEdited(StarParam::OriginY);
+  if (x == -1) x = randomByte() + randomByte();
+  if (y == -1) y = randomByte();
   int z = s[16] < 0 ? randomByte() * 8 : s[16];
   Star star{x,
             y,
@@ -551,11 +594,14 @@ void KmlPlayer::AddStar() {
             std::max(1, int(s[13])),
             s[9] & 7};
   star.bounce = s[12] != 0;
+  if (placed) star.screen_origin = SDL_Point{x, y};
   stars_.push_back(std::move(star));
 }
 void KmlPlayer::Effects() {
   auto& s = machine.system;
-  if (starfield_ && ticks_ % std::max(1, int(s[18])) == 0) AddStar();
+  if (StarEmitting() && ticks_ % std::max(1, StarValue(StarParam::Interval)) == 0) AddStar();
+  const int vx = StarValue(StarParam::VelocityX), vy = StarValue(StarParam::VelocityY),
+            vz = StarValue(StarParam::VelocityZ), spin = StarValue(StarParam::Spin);
   auto rotate = [](int& x, int& y, int cx, int cy, int angle) {
     if (!(angle & 255)) return;
     double theta = (angle & 255) * std::numbers::pi / 128;
@@ -581,18 +627,29 @@ void KmlPlayer::Effects() {
         x += int(int64_t(x - 160) * z / denom);
         y += int(int64_t(y - 100) * z / denom);
       }
+      // Place a manually emitted star under the pointer after depth projection.
+      // Keep that translation for its lifetime so its trajectory stays continuous.
+      if (star.screen_origin) {
+        star.screen_offset = {star.screen_origin->x - x, star.screen_origin->y - y};
+        star.screen_origin.reset();
+      }
+      x += star.screen_offset.x;
+      y += star.screen_offset.y;
       star.expired = !denom || x < 0 || x > 319 || y < 0 || y > 199;
       if (!star.expired) star.trail.push_back({x, y});
-      while (star.trail.size() > size_t(1 + star.trailLength)) star.trail.pop_front();
-      star.x = int16_t(star.x + s[3]);
-      star.y = int16_t(star.y + s[4]);
-      star.z = int16_t(star.z + s[5]);
-      star.angle = (star.angle + s[6]) & 255;
+      int trail = star_edits_[int(StarParam::Trail)].value_or(star.trailLength);
+      while (star.trail.size() > size_t(1 + trail)) star.trail.pop_front();
+      star.x = int16_t(star.x + vx);
+      star.y = int16_t(star.y + vy);
+      star.z = int16_t(star.z + vz);
+      star.angle = (star.angle + spin) & 255;
       star.expired |= star.z < 0 || star.z > s[19];
-      int range = std::abs(star.high - star.low) + 1, phase = (++star.age) / star.rate;
+      int low = star_edits_[int(StarParam::FirstColour)].value_or(star.low);
+      int high = star_edits_[int(StarParam::LastColour)].value_or(star.high);
+      int range = std::abs(high - low) + 1, phase = (++star.age) / star.rate;
       int step = star.bounce && range > 1 ? range - 1 - std::abs(phase % (2 * range - 2) - (range - 1))
                                           : phase % range;
-      star.colour = star.low + (star.high >= star.low ? step : -step);
+      star.colour = low + (high >= low ? step : -step);
     }
     ++it;
   }
@@ -643,12 +700,15 @@ void KmlPlayer::DrawEffects(int w, int h) {
       }
     }
   }
-  for (const auto& star : stars_)
+  for (const auto& star : stars_) {
+    int width = star_edits_[int(StarParam::Width)].value_or(star.width);
+    int height = star_edits_[int(StarParam::Height)].value_or(star.height);
     for (auto pt : star.trail)
       Transform(pt.x, pt.y, [&](SDL_Point p) {
-        canvas.EffectRect(p.x * w / 320.f, p.y * h / 200.f, std::max(1.f, star.width * w / 320.f),
-                          std::max(1.f, star.height * h / 200.f), star.colour);
+        canvas.EffectRect(p.x * w / 320.f, p.y * h / 200.f, std::max(1.f, width * w / 320.f),
+                          std::max(1.f, height * h / 200.f), star.colour);
       });
+  }
   if (cursors_[1][0] && cursors_[1][1]) {
     float x = secondary_point_.x * w / 320.f, y = secondary_point_.y * h / 200.f;
     canvas.EffectLine(x - 4, y, x + 4, y, 15);
@@ -736,7 +796,7 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
       if (a < 0) stars_.clear();
       break;
     case ISTAR:
-      AddStar();
+      if (emission_edit_.value_or(true)) AddStar();
       break;
     case SCOPE:
       for (int i = 0; i < 2; ++i)
