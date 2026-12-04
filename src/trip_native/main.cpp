@@ -230,13 +230,13 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
       auto mouse = SDL_GetMouseState(&mx, &my);
       int buttons = ((mouse & SDL_BUTTON_LMASK) ? 2 : 0) | ((mouse & SDL_BUTTON_RMASK) ? 1 : 0);
       // Operating a live editor should leave the script pointer on the canvas.
-      bool video_input = controls.VideoConsumesPointer(mx, my);
-      if (!video_input &&
+      bool editor_input = controls.EditorConsumesPointer(mx, my);
+      if (!editor_input &&
           (!controls.EditingStars() || (mx >= 0 && my >= 0 && mx < canvas.w && my < canvas.h)))
         script_pointer = {std::clamp(int(mx * 320 / canvas.w), 0, 319),
                           std::clamp(int(my * 200 / canvas.h), 0, 199)};
       if (controls.EditingStars()) buttons &= ~2;
-      if (video_input) buttons = 0;
+      if (editor_input) buttons = 0;
       script_clock += std::min(elapsed, 0.2);
       while (script_clock >= .02) {
         script_clock -= .02;

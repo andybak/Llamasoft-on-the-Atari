@@ -177,13 +177,13 @@ SDL_FRect Controls::Canvas() const {
 }
 float Controls::PanelWidth() const {
   return panel_ == Panel::Scripts || panel_ == Panel::Scope || panel_ == Panel::Starfield ||
-                 panel_ == Panel::Video
+                 panel_ == Panel::Video || panel_ == Panel::Waves
              ? 344.f
              : side;
 }
 bool Controls::PanelHasUndo() const {
   return panel_ != Panel::None && panel_ != Panel::Scripts && panel_ != Panel::Scope &&
-         panel_ != Panel::Starfield && panel_ != Panel::Video;
+         panel_ != Panel::Starfield && panel_ != Panel::Video && panel_ != Panel::Waves;
 }
 SDL_FRect Controls::Grid() const {
   const float size = std::clamp(height_ - dock - 268, 100.f, side - 40);
@@ -530,6 +530,16 @@ constexpr StarSlider star_sliders[] = {
     {StarParam::Spin, "Spin", -128, 127},          {StarParam::Trail, "Trail length", 0, 7},
     {StarParam::Width, "Star width", 1, 8},        {StarParam::Height, "Star height", 1, 8}};
 constexpr float live_track_x = 111, live_track_w = 142;
+enum WaveSlider { Period, RangeStart, RangeEnd, Constant, Shift, Scale };
+constexpr struct {
+  const char* label;
+  int low, high;
+} wave_sliders[] = {{"Ticks / step", 1, 63}, {"Start", 0, 255},     {"End", 0, 255},
+                    {"Constant", -512, 511}, {"Shift bits", 0, 15}, {"Scale / 256", -512, 512}};
+constexpr const char* destinations[] = {"KML cursor X",     "KML cursor Y",    "Cursor X offset",
+                                        "Cursor Y offset",  "Second cursor X", "Second cursor Y",
+                                        "Drawing X scale",  "Drawing Y scale", "Drawing X offset",
+                                        "Drawing Y offset", "Display screen",  "Pattern slot"};
 int LiveSliderValue(float x, float left, int low, int high) {
   float fraction = std::clamp((x - left - live_track_x) / live_track_w, 0.f, 1.f);
   return low + int(std::round(fraction * (high - low)));
@@ -586,6 +596,11 @@ std::optional<int> Controls::LiveSlider(const SDL_FPoint* press, float x, float 
 void Controls::ScopePanel(const SDL_FPoint* press) {
   const float x = width_ - PanelWidth() + 16;
   auto hit = [&](SDL_FRect box) { return press && Inside(press->x, press->y, box); };
+  if (LiveButton(press, {x + 122, 14, 64, 25}, "Waves")) {
+    wave_slot_ = scripts.ScopeValue(scope_trace_, ScopeField::XWave);
+    OpenWaves(WavePage::Draw);
+    return;
+  }
   if (LiveButton(press, {x + 192, 14, 74, 25}, "Examples")) {
     panel_ = Panel::Scripts;
     return;
@@ -663,12 +678,194 @@ void Controls::ScopePanel(const SDL_FPoint* press) {
   if (!press) Text(x + 104, y + 38, edited ? "Live edits on this trace" : "Following KML", 12, muted);
 }
 
+void Controls::OpenWaves(WavePage page) {
+  if (!scripts.OpenWaveforms()) {
+    panel_ = Panel::Scripts;
+    return;
+  }
+  panel_ = Panel::Waves;
+  wave_page_ = page;
+}
+
+SDL_FRect Controls::WaveDrawBox() const {
+  return {width_ - PanelWidth() + 16, 135, PanelWidth() - 32, std::clamp(height_ - dock - 266, 104.f, 230.f)};
+}
+
+void Controls::DrawWaveGraph(SDL_FRect box, int wave, bool playhead) {
+  Fill(box, field);
+  auto px = [&](int i) { return box.x + i * (box.w - 1) / 255.f; };
+  auto py = [&](int v) { return box.y + (127 - v) * (box.h - 1) / 255.f; };
+  for (int i = 64; i < 256; i += 64) Line(px(i), box.y, px(i), box.y + box.h - 1, dock_bg);
+  Line(box.x, py(0), box.x + box.w - 1, py(0), edge);
+  const auto& samples = scripts.ScopeWave(wave);
+  for (int i = 1; i < 256; ++i) Line(px(i - 1), py(samples[i - 1]), px(i), py(samples[i]), accent);
+  if (playhead) {
+    const auto& clock = scripts.Clock(wave);
+    Line(px(clock.index), box.y, px(clock.index), box.y + box.h - 1, muted);
+    Dot(renderer_, px(clock.index), py(samples[clock.index]), 3, points[2]);
+  }
+}
+
+void Controls::PaintWave(float x, float y, bool first) {
+  auto box = WaveDrawBox();
+  SDL_Point sample{int(std::lround(255 * std::clamp((x - box.x) / (box.w - 1), 0.f, 1.f))),
+                   127 - int(std::lround(255 * std::clamp((y - box.y) / (box.h - 1), 0.f, 1.f)))};
+  if (!first && sample.x != last_sample_.x) {
+    int step = sample.x > last_sample_.x ? 1 : -1;
+    for (int i = last_sample_.x + step; i != sample.x; i += step) {
+      float t = float(i - last_sample_.x) / (sample.x - last_sample_.x);
+      scripts.SetWaveSample(wave_slot_, i,
+                            int(std::lround(std::lerp(float(last_sample_.y), float(sample.y), t))));
+    }
+  }
+  scripts.SetWaveSample(wave_slot_, sample.x, sample.y);
+  last_sample_ = sample;
+}
+
+void Controls::SetWaveSlider(int slider, int value) {
+  const auto& c = scripts.Clock(wave_slot_);
+  auto& r = scripts.OscRoute(route_destination_);
+  switch (slider) {
+    case Period:
+      scripts.SetClockPeriod(wave_slot_, value);
+      break;
+    case RangeStart:
+      scripts.SetClockRange(wave_slot_, std::min(value, c.end), c.end);
+      break;
+    case RangeEnd:
+      scripts.SetClockRange(wave_slot_, c.start, std::max(c.start, value));
+      break;
+    case Constant:
+      r.constant = value;
+      break;
+    case Shift:
+      r.logic = (r.logic & ~15) | value;
+      break;
+    case Scale:
+      r.scale = value;
+      break;
+  }
+}
+
+void Controls::WavePanel(const SDL_FPoint* press) {
+  const float x = width_ - PanelWidth() + 16;
+  auto button = [&](float dx, float y, float w, const char* label, bool selected = false,
+                    bool enabled = true) {
+    return LiveButton(press, {x + dx, y, w, 25}, label, selected, enabled);
+  };
+  auto label = [&](float dx, float y, const char* s) {
+    if (!press) Text(x + dx, y, s, 13, muted);
+  };
+  auto slider = [&](int id, float y, int value) {
+    const auto& s = wave_sliders[id];
+    if (auto edit =
+            LiveSlider(press, x, y, s.label, s.low, s.high, value, false, Drag::WaveSlider, wave_slider_, id))
+      SetWaveSlider(id, *edit);
+  };
+  if (button(206, 14, 70, "Sillyscope")) {
+    OpenScope();
+    return;
+  }
+  auto& route = scripts.OscRoute(route_destination_);
+  constexpr const char* pages[] = {"Draw wave", "Clock", "FX routing"};
+  for (int i = 0; i < 3; ++i)
+    if (button(i * 105.f, 48, 101, pages[i], wave_page_ == WavePage(i))) {
+      if (wave_page_ == WavePage::Routing) wave_slot_ = route.wave + 1;
+      wave_page_ = WavePage(i);
+      return;
+    }
+  bool routing = wave_page_ == WavePage::Routing;
+  if (routing) {
+    label(0, 87, "Destination");
+    label(104, 87, destinations[route_destination_]);
+    constexpr int count = int(std::size(destinations));
+    if (button(246, 81, 29, "<")) {
+      route_destination_ = (route_destination_ + count - 1) % count;
+      return;
+    }
+    if (button(280, 81, 31, ">")) {
+      route_destination_ = (route_destination_ + 1) % count;
+      return;
+    }
+  }
+  const float row = routing ? 113 : 83;
+  label(0, row + 4, "Wave");
+  for (int i = 0; i < 8; ++i) {
+    char number[]{char('1' + i), 0};
+    if (button(47 + i * 33.f, row, 29, number, i == (routing ? route.wave : wave_slot_ - 1))) {
+      wave_slot_ = i + 1;
+      if (routing) route.wave = i;
+      return;
+    }
+  }
+  if (wave_page_ == WavePage::Draw) {
+    label(0, 112, "Drag to draw one cycle");
+    auto box = WaveDrawBox();
+    if (!press) DrawWaveGraph(box, wave_slot_, false);
+    if (press && Inside(press->x, press->y, box)) {
+      drag_ = Drag::WaveDraw;
+      PaintWave(press->x, press->y, true);
+      return;
+    }
+    float y = box.y + box.h + 8;
+    label(0, y, "Replace shape");
+    constexpr const char* shapes[] = {"Sine",   "Triangle", "Saw up",    "Saw down",
+                                      "Square", "Pulse",    "Rectified", "Harmonic"};
+    for (int i = 0; i < 8; ++i)
+      if (button((i % 4) * 79.f, y + 22 + (i / 4) * 29, 75, shapes[i]))
+        scripts.SetWaveShape(wave_slot_, KmlPlayer::Shape(i));
+    return;
+  }
+  if (wave_page_ == WavePage::Clock) {
+    const auto& c = scripts.Clock(wave_slot_);
+    if (!press) DrawWaveGraph({x, 119, 312, 71}, wave_slot_, true);
+    constexpr const char* modes[] = {"Loop", "Bounce", "One-shot"};
+    for (int i = 0; i < 3; ++i)
+      if (button(i * 79.f, 199, 75, modes[i], i == std::min(2, c.mode))) scripts.SetClockMode(wave_slot_, i);
+    if (button(237, 199, 75, "Trigger")) scripts.TriggerClock(wave_slot_);
+    slider(Period, 236, c.period);
+    slider(RangeStart, 266, c.start);
+    slider(RangeEnd, 296, c.end);
+    char status[80];
+    std::snprintf(status, sizeof(status), "%s    Sample %d    Output %d",
+                  c.gated ? "Waiting for gate" : "Running", c.index, c.value);
+    label(0, 332, status);
+    return;
+  }
+  int base = !route.base ? 0 : (route.base & 1) ? 1 : (route.base & 2) ? 2 : 3;
+  constexpr const char* bases[] = {"Off", "Mouse X", "Mouse Y", "Constant"};
+  label(0, 152, "Base");
+  for (int i = 0; i < 4; ++i)
+    if (button(47 + i * 67.f, 147, 63, bases[i], i == base)) route.base = i == 3 ? 4 : i;
+  if (base == 3) slider(Constant, 181, route.constant);
+  int flags = route.logic >> 8;
+  int operation = (flags & 4) ? 3 : (flags & 2) ? 2 : (flags & 1) ? 1 : 0;
+  constexpr const char* operations[] = {"Raw", "Shift left", "Shift right", "Invert"};
+  for (int i = 0; i < 4; ++i)
+    if (button(i * 79.f, 212, 75, operations[i], i == operation))
+      route.logic = (route.logic & 15) | ((i == 3 ? 4 : i) << 8);
+  if (operation == 1 || operation == 2) slider(Shift, 245, route.logic & 15);
+  slider(Scale, 274, route.scale);
+  label(0, 344, "Scale 0 or 256 uses the full wave amplitude");
+  const auto& clock = scripts.Clock(route.wave + 1);
+  if (button(214, 313, 98, "Trigger wave")) scripts.TriggerClock(route.wave + 1);
+  char output[64];
+  if (!route.base)
+    std::snprintf(output, sizeof(output), "Route off");
+  else
+    std::snprintf(output, sizeof(output), "Output %d%s", scripts.RouteOutput(route_destination_),
+                  clock.gated ? "   /   Waiting for gate" : "");
+  label(0, 318, output);
+}
+
 bool Controls::CaptureVideo() {
   if (panel_ != Panel::Video) return false;
   video_.RequestCapture();
   return true;
 }
-bool Controls::VideoConsumesPointer(float x, float y) const {
+bool Controls::EditorConsumesPointer(float x, float y) const {
+  if (visible_ && panel_ == Panel::Waves)
+    return drag_ == Drag::WaveDraw || drag_ == Drag::WaveSlider || !Inside(x, y, Canvas());
   return panel_ == Panel::Video &&
          (video_.CurrentView() != VideoSequencer::View::Live || !Inside(x, y, Canvas()));
 }
@@ -1277,6 +1474,7 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
        : panel_ == Panel::Scope     ? "Sillyscope"
        : panel_ == Panel::Starfield ? "Starfield"
        : panel_ == Panel::Video     ? "Video Sequencer"
+       : panel_ == Panel::Waves     ? (wave_page_ == WavePage::Draw ? "Waveform Builder" : "Oscillator FX")
        : panel_ == Panel::Files     ? "Files"
        : panel_ == Panel::Palette   ? "Palette"
        : effect == Effect::Line     ? "Line"
@@ -1291,6 +1489,10 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
   Line(width_ - 32, 22, width_ - 22, 32, muted);
   Line(width_ - 22, 22, width_ - 32, 32, muted);
   const auto g = Grid();
+  if (panel_ == Panel::Waves) {
+    WavePanel(nullptr);
+    return;
+  }
   if (panel_ == Panel::Video) {
     VideoPanel(nullptr, 0);
     return;
@@ -1351,10 +1553,10 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
     Text(x, 185, patch_status_, 14, muted);
     Fill({x, 215, side - 40, 38}, dock_bg);
     Text(x + 12, 222, "KML scripts and examples", 15, accent);
-    Fill({x, 260, side - 40, 38}, dock_bg);
-    Text(x + 12, 267, "Live Sillyscope", 15, ink);
-    Fill({x, 305, side - 40, 38}, dock_bg);
-    Text(x + 12, 312, "Live Starfield", 15, ink);
+    LiveButton(nullptr, {x, 260, 99, 38}, "Live Sillyscope");
+    LiveButton(nullptr, {x + 103, 260, 105, 38}, "Waveform Builder");
+    LiveButton(nullptr, {x, 305, 99, 38}, "Live Starfield");
+    LiveButton(nullptr, {x + 103, 305, 105, 38}, "Oscillator FX");
     return;
   }
   if (panel_ == Panel::Palette) {
@@ -1620,8 +1822,8 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
                                             : ink);
     }
   }
-  if (help ||
-      (gesture.Empty() && panel_ != Panel::Scope && panel_ != Panel::Starfield && panel_ != Panel::Video)) {
+  if (help || (gesture.Empty() && panel_ != Panel::Scope && panel_ != Panel::Starfield &&
+               panel_ != Panel::Video && panel_ != Panel::Waves)) {
     Text(18, 14, "Hold left mouse to paint", 16, muted);
     if (help) {
       Text(18, 40, "1 / 2 / 3   Pattern       L   Loop       M   Mirror", 14, muted);
@@ -1690,6 +1892,11 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   const float left = width_ - PanelWidth();
   if (Inside(x, y, {width_ - 44, 8, 40, 40})) {
     panel_ = Panel::None;
+    return true;
+  }
+  if (panel_ == Panel::Waves) {
+    SDL_FPoint press{x, y};
+    WavePanel(&press);
     return true;
   }
   if (panel_ == Panel::Scope) {
@@ -1762,11 +1969,19 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
       panel_ = Panel::Video;
       return true;
     }
-    if (Inside(x, y, {left + 20, 305, side - 40, 38})) {
+    if (Inside(x, y, {left + 123, 260, 105, 38})) {
+      OpenWaves(WavePage::Draw);
+      return true;
+    }
+    if (Inside(x, y, {left + 123, 305, 105, 38})) {
+      OpenWaves(WavePage::Routing);
+      return true;
+    }
+    if (Inside(x, y, {left + 20, 305, 99, 38})) {
       OpenStarfield();
       return true;
     }
-    if (Inside(x, y, {left + 20, 260, side - 40, 38})) {
+    if (Inside(x, y, {left + 20, 260, 99, 38})) {
       OpenScope();
       return true;
     }
@@ -1897,6 +2112,15 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   return true;
 }
 void Controls::Move(float x, float y, Patterns& patterns) {
+  if (drag_ == Drag::WaveSlider) {
+    const auto& s = wave_sliders[wave_slider_];
+    SetWaveSlider(wave_slider_, LiveSliderValue(x, width_ - PanelWidth() + 16, s.low, s.high));
+    return;
+  }
+  if (drag_ == Drag::WaveDraw) {
+    PaintWave(x, y, false);
+    return;
+  }
   if (drag_ == Drag::StarOrigin) {
     MoveStarOrigin(x, y);
     return;

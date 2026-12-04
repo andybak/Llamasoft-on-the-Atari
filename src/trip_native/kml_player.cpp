@@ -172,6 +172,8 @@ bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const st
       waves_[i][j] =
           off + 256 <= wav.size() ? int8_t(wav[off + j]) : int8_t(127 * std::sin(j * std::numbers::pi / 128));
   }
+  if (name == "Untitled" && wav.empty())
+    for (int wave = 2; wave <= 8; ++wave) SetWaveShape(wave, Shape(wave - 1));
   fx_ = 0;
   sym_[0] = sym_[1] = 1;
   cursors_[0][0] = cursors_[0][1] = 1;
@@ -302,22 +304,83 @@ void KmlPlayer::FollowStarfield() {
 bool KmlPlayer::OpenScope() {
   if (!name.empty()) return true;
   if (!LoadEmptyBank()) return false;
-  // A fresh instrument also works without a disk wavetable. Keep the loaded
-  // shapes when available, otherwise give the eight selectors distinct waves.
-  if (std::all_of(waves_.begin() + 1, waves_.end(), [&](const auto& wave) { return wave == waves_[0]; })) {
-    for (int i = 0; i < 256; ++i) {
-      double phase = i / 256.0, angle = phase * 2 * std::numbers::pi;
-      waves_[1][i] = int8_t(127 * (1 - 4 * std::abs(phase - .5)));
-      waves_[2][i] = int8_t(i - 128);
-      waves_[3][i] = int8_t(127 - i);
-      waves_[4][i] = i < 128 ? 127 : -127;
-      waves_[5][i] = i < 64 ? 127 : -127;
-      waves_[6][i] = int8_t(127 * (2 * std::abs(std::sin(angle)) - 1));
-      waves_[7][i] = int8_t(90 * std::sin(angle) + 36 * std::sin(3 * angle));
-    }
-  }
   traces_[0].on = traces_[0].laser = 1;
   return true;
+}
+
+void KmlPlayer::SetWaveSample(int wave, int index, int value) {
+  auto slot = (wave - 1) & 7;
+  auto sample = int8_t(std::clamp(value, -128, 127));
+  waves_[slot][index & 255] = sample;
+  auto& clock = clocks_[slot];
+  if (!clock.gated && clock.index == (index & 255)) clock.value = sample;
+}
+
+void KmlPlayer::SetWaveShape(int wave, Shape shape) {
+  for (int i = 0; i < 256; ++i) {
+    double phase = i / 256.0, angle = phase * 2 * std::numbers::pi;
+    int value = 0;
+    switch (shape) {
+      case Shape::Sine:
+        value = int(127 * std::sin(angle));
+        break;
+      case Shape::Triangle:
+        value = int(127 * (1 - 4 * std::abs(phase - .5)));
+        break;
+      case Shape::Rising:
+        value = i - 128;
+        break;
+      case Shape::Falling:
+        value = 127 - i;
+        break;
+      case Shape::Square:
+        value = i < 128 ? 127 : -127;
+        break;
+      case Shape::Pulse:
+        value = i < 64 ? 127 : -127;
+        break;
+      case Shape::Rectified:
+        value = int(127 * (2 * std::abs(std::sin(angle)) - 1));
+        break;
+      case Shape::Harmonic:
+        value = int(90 * std::sin(angle) + 36 * std::sin(3 * angle));
+        break;
+    }
+    SetWaveSample(wave, i, value);
+  }
+}
+
+void KmlPlayer::TriggerClock(int wave) {
+  auto& c = clocks_[(wave - 1) & 7];
+  c.direction = 1;
+  c.index = c.start;
+  c.count = c.period;
+  c.value = ScopeWave(wave)[c.index];
+  c.gated = false;
+}
+
+void KmlPlayer::SetClockMode(int wave, int mode) {
+  auto& c = clocks_[(wave - 1) & 7];
+  c.mode = std::clamp(mode, 0, 3);
+  TriggerClock(wave);
+  if (c.mode >= 2) {
+    c.gated = true;
+    c.value = 0;
+  }
+}
+
+void KmlPlayer::SetClockPeriod(int wave, int period) {
+  auto& c = clocks_[(wave - 1) & 7];
+  c.period = std::clamp(period, 1, 63);
+  c.count = std::min(c.count, c.period);
+}
+
+void KmlPlayer::SetClockRange(int wave, int start, int end) {
+  auto& c = clocks_[(wave - 1) & 7];
+  c.start = std::clamp(start, 0, 255);
+  c.end = std::clamp(end, c.start, 255);
+  c.index = std::clamp(c.index, c.start, c.end);
+  if (!c.gated) c.value = ScopeWave(wave)[c.index];
 }
 
 int KmlPlayer::SampleOsc(const Osc& o) const {
@@ -536,7 +599,7 @@ void KmlPlayer::Oscillators(int x, int y) {
         c.direction = -1;
       else if (c.index <= c.start)
         c.direction = 1;
-      c.index = std::clamp(c.index + c.direction, 0, 255);
+      if (c.start <= c.end) c.index = std::clamp(c.index + c.direction, c.start, c.end);
     } else if (c.index >= c.end) {
       c.index = c.start;
       if (c.mode >= 2) {
@@ -837,7 +900,7 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
       v[2] = waves_[(a - 1) & 7][b & 255];
       return 4;
     case MWAVE:
-      waves_[(a - 1) & 7][b & 255] = int8_t(c);
+      SetWaveSample(a, b, int8_t(c));
       break;
     case GATE:
       clocks_[(a - 1) & 7].gated = false;

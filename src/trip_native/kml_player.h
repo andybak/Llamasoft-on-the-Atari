@@ -55,6 +55,7 @@ class KmlPlayer final : public KmlHost {
   bool LoadFile(const std::filesystem::path& path);
   bool LoadExample(int index);
   bool OpenScope();
+  bool OpenWaveforms() { return !name.empty() || LoadEmptyBank(); }
   bool OpenStarfield();
   int StarValue(StarParam param) const;
   void SetStarValue(StarParam param, int value) { star_edits_[int(param)] = value; }
@@ -69,6 +70,23 @@ class KmlPlayer final : public KmlHost {
   void SetScopeValue(int trace, ScopeField field, int value);
   void FollowScope(int trace);
   const std::array<int8_t, 256>& ScopeWave(int wave) const { return waves_[(wave - 1) & 7]; }
+  void SetWaveSample(int wave, int index, int value);
+  enum class Shape { Sine, Triangle, Rising, Falling, Square, Pulse, Rectified, Harmonic };
+  void SetWaveShape(int wave, Shape shape);
+  struct WaveClock {
+    int mode = 0, period = 1, count = 1, start = 0, end = 255, index = 0, direction = 1, value = 0;
+    bool gated = false;
+  };
+  const WaveClock& Clock(int wave) const { return clocks_[(wave - 1) & 7]; }
+  void SetClockMode(int wave, int mode);
+  void SetClockPeriod(int wave, int period);
+  void SetClockRange(int wave, int start, int end);
+  void TriggerClock(int wave);
+  struct Route {
+    int base = 0, constant = 0, wave = 0, logic = 0, scale = 0;
+  };
+  Route& OscRoute(int destination) { return routes_.at(destination); }
+  int RouteOutput(int destination) const { return routed_.at(destination); }
   static constexpr const char* examples[]{"KMLDEMO", "DEMO1", "DEMO2", "FOR1024K"};
   bool Trigger(SDL_Scancode scan);
   void Trigger(const KmlBinding& binding);
@@ -97,14 +115,7 @@ class KmlPlayer final : public KmlHost {
   template <class Draw>
   void Transform(int x, int y, Draw draw) const;
   void Oscillators(int x, int y);
-  struct WaveClock {
-    int mode = 0, period = 1, count = 1, start = 0, end = 255, index = 0, direction = 1, value = 0;
-    bool gated = false;
-  };
   std::array<WaveClock, 8> clocks_{};
-  struct Route {
-    int base = 0, constant = 0, wave = 0, logic = 0, scale = 0;
-  };
   std::array<Route, 16> routes_{};
   std::array<int, 16> routed_{};
   std::deque<SDL_Point> pointer_trail_;

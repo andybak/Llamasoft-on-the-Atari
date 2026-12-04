@@ -43,7 +43,7 @@ class Controls : public InstrumentSettings {
   SDL_FRect Canvas() const;
   bool EditingStars() const { return visible_ && panel_ == Panel::Starfield; }
   bool CaptureVideo();
-  bool VideoConsumesPointer(float x, float y) const;
+  bool EditorConsumesPointer(float x, float y) const;
   void CompositeVideo(int width, int height, double now);
   bool help = false;
   void BeginEdit(const Patterns& patterns);
@@ -73,7 +73,8 @@ class Controls : public InstrumentSettings {
     Scripts,
     Scope,
     Starfield,
-    Video
+    Video,
+    Waves
   };
   enum class Drag {
     None,
@@ -91,7 +92,9 @@ class Controls : public InstrumentSettings {
     Speed,
     ScopeSlider,
     StarSlider,
-    StarOrigin
+    StarOrigin,
+    WaveDraw,
+    WaveSlider
   };
   void Text(float x, float y, const char* value, float size, SDL_Color colour);
   void Fill(SDL_FRect rect, SDL_Color colour);
@@ -150,6 +153,16 @@ class Controls : public InstrumentSettings {
   void ScriptPanel(float left, const SDL_FPoint* press, SDL_Window* window);
   void VideoPanel(const SDL_FPoint* press, double now);
   VideoSequencer video_;
+  enum class WavePage { Draw, Clock, Routing };
+  WavePage wave_page_ = WavePage::Draw;
+  int wave_slot_ = 1, route_destination_ = 0, wave_slider_ = 0;
+  SDL_Point last_sample_{};
+  void OpenWaves(WavePage page);
+  void WavePanel(const SDL_FPoint* press);
+  void DrawWaveGraph(SDL_FRect box, int wave, bool playhead);
+  SDL_FRect WaveDrawBox() const;
+  void PaintWave(float x, float y, bool first);
+  void SetWaveSlider(int slider, int value);
   void OpenScope();
   void ScopePanel(const SDL_FPoint* press);
   void OpenStarfield();
