@@ -258,6 +258,12 @@ Expandor motion interpolated between steps. The native player runs KML on eight 
 2. Drag anywhere on the canvas to place the emitter. **Scatter** gives new stars random starting positions. Under **Motion**, change the X, Y and Z velocities or **Spin**. **Interval** sets the time between automatic emissions in 20 ms ticks.
 3. Under **Colour & trail**, choose the first and last palette colours, trail length, and star dimensions. **Stop emission** lets existing stars finish. **Clear stars** removes them immediately. **Follow KML** gives control of the settings back to the running program.
 
+#### Video Sequencer (VSEQ)
+
+1. Click **VSEQ** in the bottom strip or open **Files → Video Sequencer**. With a KML demo running, click **Capture live frame**. While painting, press **Ctrl+Enter** on Windows or **Cmd+Return** on macOS to capture under the pointer. Each frame keeps the canvas resolution and colours from that moment.
+2. Click a thumbnail to inspect it on the canvas. **Prev** and **Next** step through the sequence. **Move earlier**, **Move later**, and **Remove** act on the selected frame.
+3. Set the frame rate and click **Play**. **Loop** repeats the sequence, and **Pause** holds the current frame. **Live canvas** returns to the running instrument. Captures stay available when you switch tools or KML banks during the session and are cleared when you quit.
+
 #### Painting and pattern controls
 
 1. Hold the left mouse button and move to paint. Release it and click **Loop last** (or press **L**).

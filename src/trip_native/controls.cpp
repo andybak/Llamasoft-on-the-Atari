@@ -176,7 +176,14 @@ SDL_FRect Controls::Canvas() const {
           std::max(1.f, height_ - (visible_ ? dock : 0))};
 }
 float Controls::PanelWidth() const {
-  return panel_ == Panel::Scripts || panel_ == Panel::Scope || panel_ == Panel::Starfield ? 344.f : side;
+  return panel_ == Panel::Scripts || panel_ == Panel::Scope || panel_ == Panel::Starfield ||
+                 panel_ == Panel::Video
+             ? 344.f
+             : side;
+}
+bool Controls::PanelHasUndo() const {
+  return panel_ != Panel::None && panel_ != Panel::Scripts && panel_ != Panel::Scope &&
+         panel_ != Panel::Starfield && panel_ != Panel::Video;
 }
 SDL_FRect Controls::Grid() const {
   const float size = std::clamp(height_ - dock - 268, 100.f, side - 40);
@@ -654,6 +661,110 @@ void Controls::ScopePanel(const SDL_FPoint* press) {
     edited |= scripts.ScopeEdited(trace, ScopeField(field));
   if (LiveButton(press, {x, y + 34, 95, 25}, "Follow KML", false, edited)) scripts.FollowScope(trace);
   if (!press) Text(x + 104, y + 38, edited ? "Live edits on this trace" : "Following KML", 12, muted);
+}
+
+bool Controls::CaptureVideo() {
+  if (panel_ != Panel::Video) return false;
+  video_.RequestCapture();
+  return true;
+}
+bool Controls::VideoConsumesPointer(float x, float y) const {
+  return panel_ == Panel::Video &&
+         (video_.CurrentView() != VideoSequencer::View::Live || !Inside(x, y, Canvas()));
+}
+
+void Controls::CompositeVideo(int width, int height, double now) {
+  if (panel_ != Panel::Video) {
+    video_.Live();
+    return;
+  }
+  video_.Composite(renderer_, width, height, now);
+}
+
+void Controls::VideoPanel(const SDL_FPoint* press, double now) {
+  const float x = width_ - PanelWidth() + 16;
+  auto button = [&](float dx, float y, float w, const char* label, bool active = false, bool enabled = true) {
+    return LiveButton(press, {x + dx, y, w, 27}, label, active, enabled);
+  };
+  const auto& frames = video_.Frames();
+  const int count = int(frames.size()), selected = video_.Selected();
+  const auto mode = video_.CurrentView();
+  using enum VideoSequencer::View;
+  if (button(0, 51, 135, "Capture live frame")) {
+    video_.RequestCapture();
+    return;
+  }
+  if (button(142, 51, 100, "Live canvas", mode == Live)) {
+    video_.Live();
+    return;
+  }
+  if (!press) {
+#ifdef __APPLE__
+    constexpr const char* shortcut = "Cmd+Return captures while painting.";
+#else
+    constexpr const char* shortcut = "Ctrl+Enter captures while painting.";
+#endif
+    if (video_.Error().empty())
+      Text(x, 85, shortcut, 12, muted);
+    else
+      Text(x, 85, video_.Error().c_str(), 12, accent);
+  }
+  if (button(0, 118, 64, mode == Playing ? "Pause" : "Play", mode == Playing, count > 0)) {
+    video_.TogglePlay(now);
+    return;
+  }
+  if (button(70, 118, 63, "Loop", video_.Loop())) {
+    video_.ToggleLoop();
+    return;
+  }
+  if (button(168, 118, 27, "-", false, video_.Fps() > 1)) video_.ChangeRate(-1, now);
+  if (button(281, 118, 27, "+", false, video_.Fps() < 50)) video_.ChangeRate(1, now);
+  if (!press) {
+    std::string speed = std::to_string(video_.Fps()) + " fps";
+    Text(x + 206, 122, speed.c_str(), 14, ink);
+    if (count == 0) Text(x, 172, "Capture the live canvas to start a sequence.", 14, muted);
+  }
+  if (!count) return;
+
+  constexpr int across = 3;
+  int first = std::min(selected / across * across, std::max(0, count - across));
+  if (!press) {
+    std::string position = "Sequence   " + std::to_string(selected + 1) + " / " + std::to_string(count);
+    Text(x, 166, position.c_str(), 15, ink);
+  }
+  if (button(202, 160, 49, "Prev", false, selected > 0)) {
+    video_.Select(selected - 1);
+    return;
+  }
+  if (button(257, 160, 51, "Next", false, selected + 1 < count)) {
+    video_.Select(selected + 1);
+    return;
+  }
+  for (int i = first; i < std::min(count, first + across); ++i) {
+    SDL_FRect cell{x + 105.f * (i - first), 198, 99, 85};
+    if (press && Inside(press->x, press->y, cell)) {
+      video_.Select(i);
+      return;
+    }
+    if (press) continue;
+    Fill(cell, dock_bg);
+    SDL_FRect image{cell.x + 2, cell.y + 2, cell.w - 4, 57};
+    Fill(image, field);
+    VideoSequencer::DrawFrame(renderer_, frames[i], image);
+    bool chosen = i == selected;
+    std::string label = "Frame " + std::to_string(frames[i].number);
+    Text(cell.x + 6, cell.y + 60, label.c_str(), 13, chosen ? accent : ink);
+    if (chosen) Fill({cell.x, cell.y + cell.h - 2, cell.w, 2}, accent);
+  }
+  if (button(0, 299, 95, "Move earlier", false, selected > 0)) {
+    video_.Move(-1);
+    return;
+  }
+  if (button(101, 299, 91, "Move later", false, selected + 1 < count)) {
+    video_.Move(1);
+    return;
+  }
+  if (button(230, 299, 78, "Remove")) video_.Remove();
 }
 
 void Controls::OpenStarfield() { panel_ = scripts.OpenStarfield() ? Panel::Starfield : Panel::Scripts; }
@@ -1165,6 +1276,7 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
        : panel_ == Panel::Scripts   ? "KML example browser"
        : panel_ == Panel::Scope     ? "Sillyscope"
        : panel_ == Panel::Starfield ? "Starfield"
+       : panel_ == Panel::Video     ? "Video Sequencer"
        : panel_ == Panel::Files     ? "Files"
        : panel_ == Panel::Palette   ? "Palette"
        : effect == Effect::Line     ? "Line"
@@ -1172,13 +1284,17 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
                                     : "Expandor",
        panel_ == Panel::Symmetry ? 20 : 23, ink);
   if (decay && panel_ == Panel::Pattern) Text(left + 79, 18, "Levels", 13, accent);
-  if (panel_ != Panel::Scripts && panel_ != Panel::Scope && panel_ != Panel::Starfield) {
+  if (PanelHasUndo()) {
     Text(width_ - 123, 18, "Undo", 13, undo_.empty() ? dim : ink);
     Text(width_ - 83, 18, "Redo", 13, redo_.empty() ? dim : ink);
   }
   Line(width_ - 32, 22, width_ - 22, 32, muted);
   Line(width_ - 22, 22, width_ - 32, 32, muted);
   const auto g = Grid();
+  if (panel_ == Panel::Video) {
+    VideoPanel(nullptr, 0);
+    return;
+  }
   if (panel_ == Panel::Starfield) {
     StarPanel(nullptr);
     return;
@@ -1226,7 +1342,8 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
     return;
   }
   if (panel_ == Panel::Files) {
-    Text(x, 54, "Save the patterns and their settings", 12, muted);
+    Fill({x, 45, side - 40, 34}, dock_bg);
+    Text(x + 12, 51, "Video Sequencer", 15, ink);
     Fill({x, 87, side - 40, 38}, dock_bg);
     Text(x + 12, 94, "Open patch or KML...", 16, dialog_.valid() ? dim : ink);
     Fill({x, 135, side - 40, 38}, dock_bg);
@@ -1471,6 +1588,11 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
       Fill({tx, y + 3, 46, 21}, panel_ == Panel::Timing ? edge : field);
       Text(tx + 5, y + 5, "Timing", 12, panel_ == Panel::Timing ? accent : ink);
     }
+    if (i == Files) {
+      const float tx = b.x + b.w - 52;
+      Fill({tx, y + 3, 46, 21}, panel_ == Panel::Video ? edge : field);
+      Text(tx + 5, y + 5, "VSEQ", 12, panel_ == Panel::Video ? accent : ink);
+    }
     const float x = b.x + 12;
     if (i == Pattern) {
       const char* names[] = {"Decay", "Expandor", "Line"};
@@ -1498,7 +1620,8 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
                                             : ink);
     }
   }
-  if (help || (gesture.Empty() && panel_ != Panel::Scope && panel_ != Panel::Starfield)) {
+  if (help ||
+      (gesture.Empty() && panel_ != Panel::Scope && panel_ != Panel::Starfield && panel_ != Panel::Video)) {
     Text(18, 14, "Hold left mouse to paint", 16, muted);
     if (help) {
       Text(18, 40, "1 / 2 / 3   Pattern       L   Loop       M   Mirror", 14, muted);
@@ -1511,14 +1634,15 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
 
 bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, double now, SDL_Window* window) {
   bool filling_gradient = std::exchange(gradient_armed_, false);
+  if (panel_ == Panel::Video && video_.CurrentView() != VideoSequencer::View::Live && Inside(x, y, Canvas()))
+    return true;
   if (EditingStars() && Inside(x, y, Canvas())) {
     drag_ = Drag::StarOrigin;
     MoveStarOrigin(x, y);
     return true;
   }
   if (!visible_ || Inside(x, y, Canvas())) return false;
-  if (panel_ != Panel::None && panel_ != Panel::Scripts && panel_ != Panel::Scope &&
-      panel_ != Panel::Starfield && Inside(x, y, {width_ - 131, 8, 87, 38})) {
+  if (PanelHasUndo() && Inside(x, y, {width_ - 131, 8, 87, 38})) {
     UndoRedo(patterns, x >= width_ - 91);
     return true;
   }
@@ -1552,7 +1676,10 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
           gesture.Toggle(now);
         break;
       case Files:
-        panel_ = panel_ == Panel::Files ? Panel::None : Panel::Files;
+        if (Inside(x, y, {b.x + b.w - 55, b.y, 55, 27}))
+          panel_ = panel_ == Panel::Video ? Panel::None : Panel::Video;
+        else
+          panel_ = panel_ == Panel::Files ? Panel::None : Panel::Files;
         break;
       case Screen:
         SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
@@ -1568,6 +1695,11 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   if (panel_ == Panel::Scope) {
     SDL_FPoint press{x, y};
     ScopePanel(&press);
+    return true;
+  }
+  if (panel_ == Panel::Video) {
+    SDL_FPoint press{x, y};
+    VideoPanel(&press, now);
     return true;
   }
   if (panel_ == Panel::Starfield) {
@@ -1626,6 +1758,10 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
     return true;
   }
   if (panel_ == Panel::Files) {
+    if (Inside(x, y, {left + 20, 45, side - 40, 34})) {
+      panel_ = Panel::Video;
+      return true;
+    }
     if (Inside(x, y, {left + 20, 305, side - 40, 38})) {
       OpenStarfield();
       return true;

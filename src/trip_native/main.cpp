@@ -130,6 +130,9 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
           break;
         case SDL_EVENT_KEY_DOWN:
           if (event.key.repeat) break;
+          if ((event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) && event.key.key == SDLK_RETURN &&
+              controls.CaptureVideo())
+            break;
           if ((event.key.mod & SDL_KMOD_CTRL) && (event.key.key == SDLK_Z || event.key.key == SDLK_Y)) {
             controls.UndoRedo(patterns, event.key.key == SDLK_Y || (event.key.mod & SDL_KMOD_SHIFT));
             break;
@@ -226,11 +229,14 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
       float mx, my;
       auto mouse = SDL_GetMouseState(&mx, &my);
       int buttons = ((mouse & SDL_BUTTON_LMASK) ? 2 : 0) | ((mouse & SDL_BUTTON_RMASK) ? 1 : 0);
-      // A drag in the instrument panel must not steer a mouse-driven star script.
-      if (!controls.EditingStars() || (mx >= 0 && my >= 0 && mx < canvas.w && my < canvas.h))
+      // Operating a live editor should leave the script pointer on the canvas.
+      bool video_input = controls.VideoConsumesPointer(mx, my);
+      if (!video_input &&
+          (!controls.EditingStars() || (mx >= 0 && my >= 0 && mx < canvas.w && my < canvas.h)))
         script_pointer = {std::clamp(int(mx * 320 / canvas.w), 0, 319),
                           std::clamp(int(my * 200 / canvas.h), 0, 199)};
       if (controls.EditingStars()) buttons &= ~2;
+      if (video_input) buttons = 0;
       script_clock += std::min(elapsed, 0.2);
       while (script_clock >= .02) {
         script_clock -= .02;
@@ -248,6 +254,7 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
       scripts.canvas.Present(renderer, shown);
     } else
       DrawPatterns(renderer, canvas_w, canvas_h, marks, shown, controls.mirror, controls.symmetry_mask);
+    controls.CompositeVideo(canvas_w, canvas_h, now);
     SDL_SetRenderScale(renderer, sx, sy);
     controls.Draw(patterns, gesture, shown, SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
     SDL_SetRenderScale(renderer, 1, 1);

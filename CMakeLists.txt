@@ -32,7 +32,7 @@ add_subdirectory(third_party/SDL EXCLUDE_FROM_ALL)
 # Standalone native Trip-A-Tron instrument.
 add_executable(tripatron WIN32 MACOSX_BUNDLE
   src/trip_native/main.cpp src/trip_native/pattern.cpp src/trip_native/controls.cpp
-  src/trip_native/patch.cpp src/trip_native/palette.cpp
+  src/trip_native/patch.cpp src/trip_native/palette.cpp src/trip_native/video_sequencer.cpp
   src/trip_native/kml_media.cpp src/trip_native/kml_player.cpp src/trip_native/kml_canvas.cpp
   src/trip_native/kml.cpp src/trip_native/atari_patterns.cpp src/trip_native/kml_gallery.cpp
   third_party/lhasa/lh1_decoder.c)

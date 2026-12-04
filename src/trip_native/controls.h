@@ -5,6 +5,7 @@
 #include "patch.h"
 #include "pattern.h"
 #include "symmetry.h"
+#include "video_sequencer.h"
 #include <SDL3/SDL.h>
 #include <array>
 #include <deque>
@@ -41,6 +42,9 @@ class Controls : public InstrumentSettings {
   void ToggleTiming();
   SDL_FRect Canvas() const;
   bool EditingStars() const { return visible_ && panel_ == Panel::Starfield; }
+  bool CaptureVideo();
+  bool VideoConsumesPointer(float x, float y) const;
+  void CompositeVideo(int width, int height, double now);
   bool help = false;
   void BeginEdit(const Patterns& patterns);
   void EndEdit(const Patterns& patterns);
@@ -68,7 +72,8 @@ class Controls : public InstrumentSettings {
     Bank,
     Scripts,
     Scope,
-    Starfield
+    Starfield,
+    Video
   };
   enum class Drag {
     None,
@@ -134,6 +139,7 @@ class Controls : public InstrumentSettings {
   int point_ = 0, level_ = 0;
   int bank_page_ = 0, script_page_ = 0;
   float PanelWidth() const;
+  bool PanelHasUndo() const;
   using PreviewTexture = std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)>;
   std::map<int, PreviewTexture> thumbnails_;
   unsigned gallery_revision_ = 0, pending_revision_ = 0;
@@ -142,6 +148,8 @@ class Controls : public InstrumentSettings {
   std::stop_source preview_stop_;
   void DrawThumbnail(const KmlBinding& binding, SDL_FRect bounds);
   void ScriptPanel(float left, const SDL_FPoint* press, SDL_Window* window);
+  void VideoPanel(const SDL_FPoint* press, double now);
+  VideoSequencer video_;
   void OpenScope();
   void ScopePanel(const SDL_FPoint* press);
   void OpenStarfield();
