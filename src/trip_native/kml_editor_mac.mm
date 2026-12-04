@@ -185,7 +185,9 @@ static constexpr NSModalResponse ApplyAndRun = 2;
   status = [NSTextField labelWithString:@""];
   status.frame = NSMakeRect(16, 54, 618, 23);
   [panel.contentView addSubview:status];
-  [self button:@"Save bank as..." x:12 width:138 action:@selector(save:)];
+  NSButton* save = [self button:@"Save bank as..." x:12 width:138 action:@selector(save:)];
+  save.keyEquivalent = @"s";
+  save.keyEquivalentModifierMask = NSEventModifierFlagCommand;
   [self button:@"Apply and run" x:302 width:132 action:@selector(apply:)].tag = ApplyAndRun;
   NSButton* apply = [self button:@"Apply" x:437 width:94 action:@selector(apply:)];
   apply.tag = NSModalResponseOK;
@@ -195,7 +197,21 @@ static constexpr NSModalResponse ApplyAndRun = 2;
   [panel setFrameTopLeftPoint:NSMakePoint(NSMidX(parent) - NSWidth(panel.frame) / 2,
                                           NSMidY(parent) + NSHeight(panel.frame) / 2)];
   [panel makeFirstResponder:source];
+  // SDL supplies application and window menus. AppKit routes these editing actions to the first responder.
+  NSMenuItem* editItem = [[NSMenuItem alloc] initWithTitle:@"Edit" action:nullptr keyEquivalent:@""];
+  NSMenu* edit = [[NSMenu alloc] initWithTitle:@"Edit"];
+  [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+  [edit addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"z"].keyEquivalentModifierMask =
+      NSEventModifierFlagCommand | NSEventModifierFlagShift;
+  [edit addItem:NSMenuItem.separatorItem];
+  [edit addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+  [edit addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+  [edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+  [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+  editItem.submenu = edit;
+  [NSApp.mainMenu insertItem:editItem atIndex:MIN(1, NSApp.mainMenu.numberOfItems)];
   NSModalResponse result = [NSApp runModalForWindow:panel];
+  [NSApp.mainMenu removeItem:editItem];
   [panel orderOut:nil];
   return result;
 }

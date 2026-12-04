@@ -334,10 +334,10 @@ Expandor motion interpolated between steps. The native player runs KML on eight 
 4. **1 / 2 / 3** select Decay / Expandor / Line, **M** toggles reflection, **C** toggles cycling, and **Space**
    clears both the canvas and the recorded gesture. **F1** shows help, **F11** toggles fullscreen,
    and **Esc** quits.
-5. **Undo** and **Redo** in the editor header step through the last 64 edits. A slider or arrow drag counts as one edit. **Ctrl+Z** undoes and **Ctrl+Y** or **Ctrl+Shift+Z** redoes, including while a gesture loops. Opening a patch starts a fresh history.
-6. Open **Patch** in the bottom strip. **Save patch as** (**Ctrl+S**) stores the three pattern banks and their selected slots, the palette,
+5. **Undo** and **Redo** in the editor header step through the last 64 edits. A slider or arrow drag counts as one edit. **Ctrl+Z** undoes and **Ctrl+Y** or **Ctrl+Shift+Z** redoes (on Mac, **Cmd+Z** and **Cmd+Shift+Z**), including while a gesture loops. Opening a patch starts a fresh history.
+6. Open **Patch** in the bottom strip. **Save patch as** (**Ctrl+S** or **Cmd+S** on Mac) stores the three pattern banks and their selected slots, the palette,
    cycle settings, active pattern, symmetry selection, burst timing and smoothing delay in a named `.tripatch` file. **Open patch**
-   (**Ctrl+O**) recalls them. A recorded gesture stays in the session, so you can audition patches with the same stroke.
+   (**Ctrl+O** or **Cmd+O** on Mac) recalls them. A recorded gesture stays in the session, so you can audition patches with the same stroke.
    Older patches open with their patterns in slot 1 of each bank.
 
 ### Kinder on eyes and ears

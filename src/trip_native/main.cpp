@@ -50,6 +50,11 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
   trip_native::PalettePhases phases{};
   SDL_FPoint last_pointer{};
   double pointer_time = previous;
+#ifdef __APPLE__
+  constexpr auto editModifiers = SDL_KMOD_CTRL | SDL_KMOD_GUI;
+#else
+  constexpr auto editModifiers = SDL_KMOD_CTRL;
+#endif
   const bool vsync = SDL_SetRenderVSync(renderer, 1);
   auto emit = [&](std::size_t index, double when) {
     // Keep the whole cursor path for replay and Line trailback, including the rest ticks.
@@ -133,11 +138,11 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
           if ((event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) && event.key.key == SDLK_RETURN &&
               controls.CaptureVideo())
             break;
-          if ((event.key.mod & SDL_KMOD_CTRL) && (event.key.key == SDLK_Z || event.key.key == SDLK_Y)) {
+          if ((event.key.mod & editModifiers) && (event.key.key == SDLK_Z || event.key.key == SDLK_Y)) {
             controls.UndoRedo(patterns, event.key.key == SDLK_Y || (event.key.mod & SDL_KMOD_SHIFT));
             break;
           }
-          if ((event.key.mod & SDL_KMOD_CTRL) && (event.key.key == SDLK_O || event.key.key == SDLK_S)) {
+          if ((event.key.mod & editModifiers) && (event.key.key == SDLK_O || event.key.key == SDLK_S)) {
             gesture.Finish(when);
             controls.BrowsePatch(window, event.key.key == SDLK_S);
             break;
