@@ -79,19 +79,23 @@ SDL_Texture* MakeMacFont(SDL_Renderer* renderer, std::array<int, 95>& advances, 
   return texture;
 }
 
-std::future<PatchSelection> ChoosePatchFile(SDL_Window* window, bool save, std::filesystem::path initial) {
+std::future<PatchSelection> ChoosePatchFile(SDL_Window* window, bool save, std::filesystem::path initial,
+                                            bool wave_bank) {
   auto result = std::make_shared<std::promise<PatchSelection>>();
   auto future = result->get_future();
   NSWindow* owner = CocoaWindow(window);
   NSSavePanel* panel = save ? [NSSavePanel savePanel] : [NSOpenPanel openPanel];
-  panel.allowedFileTypes = save ? @[@"tripatch"] : @[@"tripatch", @"pat", @"kml", @"ewe"];
+  panel.allowedFileTypes = wave_bank ? @[ @"wav" ]
+                           : save    ? @[ @"tripatch" ]
+                                     : @[ @"tripatch", @"pat", @"kml", @"ewe" ];
+  if (wave_bank) panel.title = save ? @"Save Atari wave bank" : @"Open Atari wave bank";
   panel.allowsOtherFileTypes = !save;
   if (!initial.empty()) {
     NSURL* url = [NSURL fileURLWithFileSystemRepresentation:initial.c_str() isDirectory:NO relativeToURL:nil];
     panel.directoryURL = url.URLByDeletingLastPathComponent;
     if (save) panel.nameFieldStringValue = url.lastPathComponent;
   } else if (save) {
-    panel.nameFieldStringValue = @"Untitled.tripatch";
+    panel.nameFieldStringValue = wave_bank ? @"Untitled.wav" : @"Untitled.tripatch";
   }
   [panel beginSheetModalForWindow:owner completionHandler:^(NSModalResponse response) {
     PatchSelection selection;

@@ -321,6 +321,7 @@ void Controls::BrowsePatch(SDL_Window* window, bool save) {
   visible_ = true;
   panel_ = Panel::Files;
   saving_ = save;
+  picking_waves_ = false;
   patch_status_ = "";
   dialog_ = ChoosePatchFile(window, save, patch_path_);
 }
@@ -328,6 +329,18 @@ void Controls::BrowsePatch(SDL_Window* window, bool save) {
 void Controls::FinishPatch(Patterns& patterns, PalettePhases& phases) {
   if (!dialog_.valid() || dialog_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
   auto selection = dialog_.get();
+  if (picking_waves_) {
+    picking_waves_ = false;
+    if (selection.failed) {
+      wave_status_ = "Picker unavailable";
+    } else if (!selection.path.empty()) {
+      bool ok = saving_ ? scripts.SaveWaveFile(selection.path) : scripts.LoadWaveFile(selection.path);
+      wave_status_ =
+          saving_ ? (ok ? "Bank saved" : "Save failed") : (ok ? "Bank loaded" : "Invalid wave bank");
+      if (ok) wave_path_ = std::move(selection.path);
+    }
+    return;
+  }
   if (selection.failed) {
     patch_status_ = "File picker unavailable";
     return;
@@ -685,6 +698,7 @@ void Controls::OpenWaves(WavePage page) {
   }
   panel_ = Panel::Waves;
   wave_page_ = page;
+  choosing_destination_ = false;
 }
 
 SDL_FRect Controls::WaveDrawBox() const {
@@ -762,8 +776,17 @@ void Controls::WavePanel(const SDL_FPoint* press) {
             LiveSlider(press, x, y, s.label, s.low, s.high, value, false, Drag::WaveSlider, wave_slider_, id))
       SetWaveSlider(id, *edit);
   };
-  if (button(206, 14, 70, "Sillyscope")) {
+  bool preview_wave = wave_page_ == WavePage::Draw;
+  if (button(200, 14, 79, preview_wave ? "Try in scope" : "Sillyscope")) {
     OpenScope();
+    if (preview_wave && panel_ == Panel::Scope) {
+      if (!scripts.ScopeValue(scope_trace_, ScopeField::Enabled)) {
+        scripts.SetScopeValue(scope_trace_, ScopeField::Enabled, 1);
+        scripts.SetScopeValue(scope_trace_, ScopeField::Laser, 1);
+      }
+      if (scripts.ScopeValue(scope_trace_, ScopeField::XWave) != wave_slot_)
+        scripts.SetScopeValue(scope_trace_, ScopeField::XWave, wave_slot_);
+    }
     return;
   }
   auto& route = scripts.OscRoute(route_destination_);
@@ -772,19 +795,34 @@ void Controls::WavePanel(const SDL_FPoint* press) {
     if (button(i * 105.f, 48, 101, pages[i], wave_page_ == WavePage(i))) {
       if (wave_page_ == WavePage::Routing) wave_slot_ = route.wave + 1;
       wave_page_ = WavePage(i);
+      choosing_destination_ = false;
       return;
     }
   bool routing = wave_page_ == WavePage::Routing;
   if (routing) {
     label(0, 87, "Destination");
-    label(104, 87, destinations[route_destination_]);
+    if (button(82, 81, 159, destinations[route_destination_], choosing_destination_)) {
+      choosing_destination_ = !choosing_destination_;
+      return;
+    }
     constexpr int count = int(std::size(destinations));
     if (button(246, 81, 29, "<")) {
+      choosing_destination_ = false;
       route_destination_ = (route_destination_ + count - 1) % count;
       return;
     }
     if (button(280, 81, 31, ">")) {
+      choosing_destination_ = false;
       route_destination_ = (route_destination_ + 1) % count;
+      return;
+    }
+    if (choosing_destination_) {
+      for (int i = 0; i < count; ++i)
+        if (button((i % 2) * 158.f, 114 + (i / 2) * 31.f, 154, destinations[i], i == route_destination_)) {
+          route_destination_ = i;
+          choosing_destination_ = false;
+          return;
+        }
       return;
     }
   }
@@ -814,6 +852,15 @@ void Controls::WavePanel(const SDL_FPoint* press) {
     for (int i = 0; i < 8; ++i)
       if (button((i % 4) * 79.f, y + 22 + (i / 4) * 29, 75, shapes[i]))
         scripts.SetWaveShape(wave_slot_, KmlPlayer::Shape(i));
+    for (int i = 0; i < 2; ++i) {
+      if (button(i * 96.f, y + 83, 92, i ? "Save bank..." : "Open bank...", false, !dialog_.valid())) {
+        picking_waves_ = true;
+        saving_ = i != 0;
+        wave_status_ = "";
+        dialog_ = ChoosePatchFile(SDL_GetRenderWindow(renderer_), saving_, wave_path_, true);
+      }
+    }
+    label(195, y + 87, wave_status_);
     return;
   }
   if (wave_page_ == WavePage::Clock) {

@@ -15,6 +15,22 @@ constexpr int keyIndex[] = {
 #include "kml_keys.inc"
 };
 int Word(std::span<const uint8_t> b, size_t p) { return b[p] * 256 + b[p + 1]; }
+void PutWord(std::span<uint8_t> image, int offset, int value) {
+  image[offset] = uint8_t(uint16_t(value) >> 8);
+  image[offset + 1] = uint8_t(value);
+}
+bool ValidWaveBank(std::span<const uint8_t> image) {
+  if (image.size() != 2400) return false;
+  std::array<bool, 8> used{};
+  for (int i = 0; i < 8; ++i) {
+    // The eight addresses select packed records of 256 samples and three clock words.
+    int record = Word(image, i * 4 + 2) - 32;
+    if (Word(image, 4 * i) || record < 0 || record % 262 || record / 262 >= 8 || used[record / 262])
+      return false;
+    used[record / 262] = true;
+  }
+  return true;
+}
 SDL_Color Colour(int w) {
   return {Uint8(((w >> 8) & 7) * 255 / 7), Uint8(((w >> 4) & 7) * 255 / 7), Uint8((w & 7) * 255 / 7), 255};
 }
@@ -95,7 +111,7 @@ bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const st
     machine.error = "Invalid " + media.palettes;
     return false;
   }
-  if (!media.waves.empty() && wav.size() != 2400) {
+  if (!media.waves.empty() && !ValidWaveBank(wav)) {
     machine.error = "Invalid " + media.waves;
     return false;
   }
@@ -138,42 +154,25 @@ bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const st
           cycle.rgb[k] = {int8_t(pal[at]), int8_t(pal[at + 2]), pal[at + 3]};
         }
     }
-  routes_ = {};
-  clocks_ = {};
   pointer_trail_.clear();
   secondary_point_ = {160, 100};
-  routed_.fill(0x2323);
-  if (wav.size() == 2400) {
-    for (int i = 0; i < 16; ++i) {
-      int p = 2128 + 2 * i;
-      routes_[i] = {Word(wav, p), int16_t(Word(wav, p + 32)), Word(wav, p + 64) & 7, Word(wav, p + 96),
-                    int16_t(Word(wav, p + 128))};
-    }
-    for (int i = 0; i < 8; ++i) {
-      size_t p = Word(wav, 4 * i + 2) + 256;
-      if (p + 6 > wav.size()) continue;
-      auto& clock = clocks_[i];
-      auto flags = Word(wav, p);
-      clock.mode = (flags >> 6) & 3;
-      clock.period = clock.count = std::max(1, flags & 63);
-      clock.start = Word(wav, p + 2) & 255;
-      clock.end = Word(wav, p + 4) & 255;
-      clock.index = clock.start;
-      clock.gated = clock.mode >= 2;
-    }
-  }
   channel_on_ = {};
   current_palette_ = 0;
   locked_ = false;
-
-  for (int i = 0; i < 8; ++i) {
-    size_t off = wav.size() >= 32 && Word(wav, i * 4) == 0 ? Word(wav, i * 4 + 2) : wav.size();
-    for (int j = 0; j < 256; ++j)
-      waves_[i][j] =
-          off + 256 <= wav.size() ? int8_t(wav[off + j]) : int8_t(127 * std::sin(j * std::numbers::pi / 128));
+  if (ValidWaveBank(wav)) {
+    ReadWaves(wav);
+  } else {
+    WaveImage empty{};
+    for (int i = 0; i < 8; ++i) {
+      int p = 32 + 262 * i;
+      PutWord(empty, 4 * i + 2, p);
+      PutWord(empty, p + 256, 1);
+      PutWord(empty, p + 260, 255);
+    }
+    for (int i = 0; i < 16; ++i) PutWord(empty, 2288 + 2 * i, 0x2323);
+    ReadWaves(empty);
+    for (int i = 0; i < 8; ++i) SetWaveShape(i + 1, name == "Untitled" ? Shape(i) : Shape::Sine);
   }
-  if (name == "Untitled" && wav.empty())
-    for (int wave = 2; wave <= 8; ++wave) SetWaveShape(wave, Shape(wave - 1));
   fx_ = 0;
   sym_[0] = sym_[1] = 1;
   cursors_[0][0] = cursors_[0][1] = 1;
@@ -306,6 +305,65 @@ bool KmlPlayer::OpenScope() {
   if (!LoadEmptyBank()) return false;
   traces_[0].on = traces_[0].laser = 1;
   return true;
+}
+
+void KmlPlayer::ReadWaves(std::span<const uint8_t> image) {
+  std::copy(image.begin(), image.end(), wave_image_.begin());
+  routed_.fill(0x2323);
+  for (int i = 0; i < 16; ++i) {
+    int p = 2128 + 2 * i;
+    routes_[i] = {Word(image, p), int16_t(Word(image, p + 32)), Word(image, p + 64) & 7, Word(image, p + 96),
+                  int16_t(Word(image, p + 128))};
+  }
+  clocks_ = {};
+  for (int i = 0; i < 8; ++i) {
+    int p = Word(image, 4 * i + 2);
+    for (int j = 0; j < 256; ++j) waves_[i][j] = int8_t(image[p + j]);
+    int flags = Word(image, p + 256);
+    auto& c = clocks_[i];
+    c.mode = (flags >> 6) & 3;
+    c.period = c.count = std::max(1, flags & 63);
+    c.start = c.index = image[p + 259];
+    c.end = image[p + 261];
+    c.gated = c.mode >= 2;
+  }
+}
+
+bool KmlPlayer::LoadWaveFile(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary | std::ios::ate);
+  WaveImage image;
+  if (!in || in.tellg() != std::streamoff(image.size())) return false;
+  in.seekg(0);
+  if (!in.read(reinterpret_cast<char*>(image.data()), image.size()) || !ValidWaveBank(image) ||
+      !OpenWaveforms())
+    return false;
+  ReadWaves(image);
+  return true;
+}
+
+bool KmlPlayer::SaveWaveFile(const std::filesystem::path& path) const {
+  if (name.empty()) return false;
+  auto image = wave_image_;
+  for (int i = 0; i < 8; ++i) {
+    int p = Word(image, 4 * i + 2);
+    for (int j = 0; j < 256; ++j) image[p + j] = uint8_t(waves_[i][j]);
+    const auto& c = clocks_[i];
+    int rate = c.period;
+    if (!(image[p + 257] & 63) && rate == 1) rate = 0;
+    image[p + 257] = uint8_t(c.mode * 64 + rate);
+    image[p + 259] = uint8_t(c.start);
+    image[p + 261] = uint8_t(c.end);
+  }
+  for (int i = 0; i < 16; ++i) {
+    const auto& r = routes_[i];
+    int p = 2128 + 2 * i;
+    PutWord(image, p, r.base);
+    PutWord(image, p + 32, r.constant);
+    PutWord(image, p + 64, (Word(image, p + 64) & ~7) | r.wave);
+    PutWord(image, p + 96, r.logic);
+    PutWord(image, p + 128, r.scale);
+  }
+  return WriteBankFile(path, image);
 }
 
 void KmlPlayer::SetWaveSample(int wave, int index, int value) {

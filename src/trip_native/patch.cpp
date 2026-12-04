@@ -27,12 +27,13 @@ bool HasExtension(const fs::path& path, const char* extension) {
 }
 
 #ifdef _WIN32
-std::future<PatchSelection> ChoosePatchFile(SDL_Window* window, bool save, fs::path initial) {
+std::future<PatchSelection> ChoosePatchFile(SDL_Window* window, bool save, fs::path initial, bool wave_bank) {
   auto hwnd = static_cast<HWND>(
       SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
-  return std::async(std::launch::async, [hwnd, save, initial = std::move(initial)] {
+  return std::async(std::launch::async, [hwnd, save, wave_bank, initial = std::move(initial)] {
     auto com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    std::wstring name = initial.empty() && save ? L"Untitled.tripatch" : initial.wstring();
+    std::wstring name =
+        initial.empty() && save ? (wave_bank ? L"Untitled.wav" : L"Untitled.tripatch") : initial.wstring();
     name.resize(32768, wchar_t(0));
     OPENFILENAMEW dialog{sizeof(dialog)};
     dialog.hwndOwner = hwnd;
@@ -41,6 +42,11 @@ std::future<PatchSelection> ChoosePatchFile(SDL_Window* window, bool save, fs::p
     dialog.lpstrFilter = save ? L"Trip-A-Tron patches (*.tripatch)\0*.tripatch\0"
                               : L"Trip-A-Tron patches and Atari banks\0*.tripatch;*.pat;*.kml;*.ewe\0KML scripts and macro sets\0*.kml;*.ewe\0All files\0*.*\0";
     dialog.lpstrDefExt = L"tripatch";
+    if (wave_bank) {
+      dialog.lpstrTitle = save ? L"Save Atari wave bank" : L"Open Atari wave bank";
+      dialog.lpstrFilter = L"Trip-A-Tron Atari wave banks (*.wav)\0*.wav\0";
+      dialog.lpstrDefExt = L"wav";
+    }
     dialog.Flags =
         OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
     bool accepted = save ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog);
@@ -50,6 +56,22 @@ std::future<PatchSelection> ChoosePatchFile(SDL_Window* window, bool save, fs::p
   });
 }
 #endif
+
+bool WriteBankFile(const fs::path& path, std::span<const uint8_t> bytes) {
+#ifdef __APPLE__
+  return WriteMacFile(path, {reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+#else
+  wchar_t temp[MAX_PATH];
+  auto dir = path.has_parent_path() ? path.parent_path() : fs::path(L".");
+  if (!GetTempFileNameW(dir.c_str(), L"tat", 0, temp)) return false;
+  std::ofstream out(fs::path(temp), std::ios::binary);
+  out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+  out.close();
+  if (out && MoveFileExW(temp, path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+  DeleteFileW(temp);
+  return false;
+#endif
+}
 
 namespace {
 void WritePattern(std::ostream& out, const ExpandorPattern& patterns) {

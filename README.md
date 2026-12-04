@@ -252,6 +252,13 @@ Expandor motion interpolated between steps. The native player runs KML on eight 
 2. Select **Trace 1** or **Trace 2**. The highlighted X and Y waveforms and slider values show the current settings. Try increasing **Trail length**, then change **X sweep** to see how the path changes. The **−** and **+** buttons step by one.
 3. Pick a colour or switch between **Dots** and **Lines**. Each adjustment takes control of that setting while KML continues driving the others. **Follow KML** releases all live edits on the selected trace. Live edits last until you release them, stop playback, or load another bank.
 
+#### Waveform Builder and Oscillator FX
+
+1. Open **Files → Waveform Builder**, select wave **1–8**, and drag across the graph. Each wave has 256 signed samples. The shape buttons replace the selected wave. Click **Try in scope** to see it drive a trace. To edit an original example, play **DEMO2 → Cross-swept laser**, open **Sillyscope**, then click **Waves** to draw directly into the trace's X wave.
+2. To modulate your painting, open **Files → Oscillator FX**. Click the current destination and choose **Drawing X offset**. Select a wave and set its base to **Constant** with a value of **0**. Click **Clock → Loop**, then paint on the canvas. The wave now shifts the marks horizontally. **Ticks / step** slows the sweep, and **Start** and **End** limit it to part of the wave.
+3. **Bounce** reverses at each end. **One-shot** waits for **Trigger** or a KML `GATE` command. In **FX routing**, each destination has its own base, wave, transform and scale. Choose **Off** to disconnect it. The clock and wave are shared by every destination that uses that slot.
+4. In **Draw wave**, use **Save bank...** to keep all eight waves, their clocks and the routes together in an Atari Trip-A-Tron `.WAV` bank. **Open bank...** loads them into the current session while KML keeps playing. Loading another demo also loads that demo's wave settings.
+
 #### Live Starfield
 
 1. Open **Files → Live Starfield** to start a fresh starfield with no bank loaded. To edit an original example, open **KML scripts and examples → DEMO2**, press **Z** for **Sine-wave star trail**, then click **Starfield**.

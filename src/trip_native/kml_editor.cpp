@@ -4,6 +4,7 @@
 #include <commdlg.h>
 #include "kml_editor_ids.h"
 #include "kml_player.h"
+#include "patch.h"
 
 namespace trip_native {
 namespace {
@@ -93,21 +94,7 @@ struct Editor {
     dialog.lpstrDefExt = L"kml";
     dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
     if (!GetSaveFileNameW(&dialog)) return;
-    auto dir = std::filesystem::path(dest).parent_path();
-    wchar_t temp[MAX_PATH];
-    if (!GetTempFileNameW(dir.c_str(), L"kml", 0, temp)) {
-      Status("Could not create the bank file");
-      return;
-    }
-    auto file =
-        CreateFileW(temp, GENERIC_WRITE, 0, nullptr, TRUNCATE_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    DWORD written = 0;
-    bool ok = file != INVALID_HANDLE_VALUE &&
-              WriteFile(file, bytes.data(), DWORD(bytes.size()), &written, nullptr) &&
-              written == bytes.size();
-    if (file != INVALID_HANDLE_VALUE && !CloseHandle(file)) ok = false;
-    if (ok) ok = MoveFileExW(temp, dest, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-    if (!ok) DeleteFileW(temp);
+    bool ok = WriteBankFile(dest, bytes);
     Status(ok ? "Bank saved" : "Could not save the bank");
   }
 };

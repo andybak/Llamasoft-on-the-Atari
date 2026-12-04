@@ -126,6 +126,9 @@ class Controls : public InstrumentSettings {
   float SliderY() const;
   std::future<PatchSelection> dialog_;
   std::filesystem::path patch_path_;
+  std::filesystem::path wave_path_;
+  const char* wave_status_ = "";
+  bool picking_waves_ = false;
   bool saving_ = false;
   const char* patch_status_ = "";
   SDL_Renderer* renderer_;
@@ -155,6 +158,7 @@ class Controls : public InstrumentSettings {
   VideoSequencer video_;
   enum class WavePage { Draw, Clock, Routing };
   WavePage wave_page_ = WavePage::Draw;
+  bool choosing_destination_ = false;
   int wave_slot_ = 1, route_destination_ = 0, wave_slider_ = 0;
   SDL_Point last_sample_{};
   void OpenWaves(WavePage page);
