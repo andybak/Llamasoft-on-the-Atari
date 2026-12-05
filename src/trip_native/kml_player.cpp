@@ -213,8 +213,10 @@ bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const st
     ReadWaves(empty);
     if (origin == BankOrigin::New)
       for (auto& route : routes_) route.scale = 26;  // 10% of unity (256).
+    constexpr std::array<Shape, 8> defaults{Shape::Sine, Shape::Triangle, Shape::Rising, Shape::Falling,
+                                            Shape::Square, Shape::Pulse, Shape::Rectified, Shape::Harmonic};
     for (int wave = 1; wave <= 8; ++wave) {
-      SetWaveShape(wave, Shape::Sine);
+      SetWaveShape(wave, origin == BankOrigin::New ? defaults[wave - 1] : Shape::Sine);
       if (origin == BankOrigin::New) SetClockMultiplier(wave, 10);
     }
   }

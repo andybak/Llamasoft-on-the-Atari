@@ -90,13 +90,17 @@ void CheckWaveRouting() {
   auto& player = ui.scripts;
   click(595, 560);  // Tools
   click(815, 199);  // Oscillator FX
+  constexpr int sample_indices[] = {0, 32, 64, 192};
+  constexpr int expected_samples[8][4] = {
+      {0, 89, 127, -127}, {-127, -63, 0, 0}, {-128, -96, -64, 64}, {127, 95, 63, -65},
+      {127, 127, 127, -127}, {127, 127, -127, -127}, {-127, 52, 127, 127}, {0, 89, 54, -54}};
   for (int i = 1; i <= 8; ++i) {
     const auto& c = player.Clock(i);
     const auto& samples = player.ScopeWave(i);
     Check(c.mode == 0 && !c.gated && c.multiplier == 10 && c.period == 1 && c.phase == 0 &&
               c.start == 0 && c.end == 255, "fresh wave clock defaults");
-    for (int j = 0; j < 256; ++j)
-      Check(samples[j] == int(127 * std::sin(j * 2 * std::acos(-1.) / 256)), "all eight waves start as sines");
+    for (int j = 0; j < 4; ++j)
+      Check(samples[sample_indices[j]] == expected_samples[i - 1][j], "fresh slots contain the varied waveform set");
   }
   for (int i = 0; i < 16; ++i)
     Check(!player.OscRoute(i).base && player.OscRoute(i).scale == 26 && !player.OscRoute(i).muted,
@@ -142,6 +146,7 @@ void CheckWaveRouting() {
   auto& y = player.OscRoute(1);
   Check(x.wave == 0 && x.base == 1 && x.scale == 64 && y.wave == 1 && y.base == 2,
         "independent cursor destinations");
+  player.SetWaveShape(2, KmlPlayer::Shape::Sine); // Isolate clock phase from the slot's triangle default.
   click(770, 59);  // Clock, still on Wave 2
   click(632 + 111 + 142 * 7.f / 31, 247);
   Check(player.Clock(1).multiplier == 10 && player.Clock(2).multiplier == 8, "clock edits stay on selected wave");
@@ -154,7 +159,8 @@ void CheckWaveRouting() {
   x.muted = true;
   Check(player.SaveWaveFile(bank) && player.LoadWaveFile(bank) && x.muted && x.scale == 64 &&
             player.Clock(2).phase == 90 && player.Clock(2).value == 127 && player.Clock(2).multiplier == 8 &&
-            player.Clock(8).phase == 270 && player.Clock(8).value == -127, "saved phases, clocks and routes");
+            player.Clock(8).phase == 270 && player.Clock(8).value == player.ScopeWave(8)[192],
+        "saved phases, clocks and routes");
   std::filesystem::remove(bank);
   x.muted = false;
   click(877, 59);  // FX routing
@@ -251,7 +257,9 @@ void CheckDemoClockDefaults() {
     player.SetClockMode(i, 2);
   }
   player.OscRoute(1) = {2, 0, 1};
+  player.SetWaveSample(2, 0, 42);
   Check(player.SaveWaveFile(dir / "demo.wav") && player.LoadFile(dir / "scene.kml"), "load demo wave defaults");
+  Check(player.ScopeWave(2)[0] == 42, "imported waveform samples take priority over fresh defaults");
   Check(player.Clock(1).gated && player.OpenWaveforms() && player.Clock(1).mode == 0 &&
             !player.Clock(1).gated && player.Clock(2).gated, "live editor loops only unused demo clocks");
   player.OscRoute(0) = {1, 0, 0};
