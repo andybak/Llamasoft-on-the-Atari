@@ -561,7 +561,7 @@ constexpr ScopeSlider scope_sliders[] = {{ScopeField::XSweep, "X sweep", -128, 1
                                          {ScopeField::YSweep, "Y sweep", -128, 127},
                                          {ScopeField::XPhase, "X phase", 0, 255},
                                          {ScopeField::YPhase, "Y phase", 0, 255},
-                                         {ScopeField::Trail, "Trail length", 2, 256}};
+                                         {ScopeField::Trail, "Trail length", 0, 31}};
 struct StarSlider {
   StarParam field;
   const char* name;

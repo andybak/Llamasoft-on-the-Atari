@@ -181,10 +181,14 @@ class KmlPlayer final : public KmlHost {
   };
   int SampleOsc(const Osc& oscillator) const;
   struct Trace {
-    int on = 0, laser = 0, xwave = 1, ywave = 1, x = 0, y = 0;
+    int on = 0, laser = 0, xwave = 1, ywave = 1;
     std::array<Osc, 10> osc{};
     std::array<std::optional<int>, int(ScopeField::Count)> edits{};
-    std::deque<SDL_Point> points;
+    struct Point {
+      SDL_Point position;
+      int colour;
+    };
+    std::deque<std::array<Point, 32>> frames;
   };
   struct Star {
     int x, y, z;

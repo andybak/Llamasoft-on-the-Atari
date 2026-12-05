@@ -304,7 +304,7 @@ void KmlPlayer::Stop() {
   for (auto& t : traces_) {
     t.edits = {};
     t.on = 0;
-    t.points.clear();
+    t.frames.clear();
   }
 }
 void KmlPlayer::ApplyEditor(KmlBank bank, int program, int input, int output, bool play) {
@@ -602,7 +602,7 @@ void KmlPlayer::SetClockRange(int wave, int start, int end) {
 }
 
 int KmlPlayer::SampleOsc(const Osc& o) const {
-  return o.wave < 1 ? o.phase : ScopeWave(o.wave)[o.phase & 255] * o.amplitude / 128;
+  return o.wave < 1 ? o.phase : (ScopeWave(o.wave)[o.phase & 255] * o.amplitude) >> 7;
 }
 
 int KmlPlayer::ScopeValue(int trace, ScopeField field) const {
@@ -625,9 +625,9 @@ int KmlPlayer::ScopeValue(int trace, ScopeField field) const {
     case YPhase:
       return t.osc[2 + int(field) - int(XPhase)].sampled & 255;
     case Trail:
-      return std::clamp(2 + std::abs(t.osc[8].sampled), 2, 256);
+      return (t.osc[8].sampled + (t.osc[8].wave > 0 ? 16 : 0)) & 31;
     case Colour:
-      return t.osc[9].sampled & 15;
+      return (t.osc[9].sampled + (t.osc[9].wave > 0 ? 8 : 0)) & 15;
     default:
       return 0;
   }
@@ -641,13 +641,13 @@ void KmlPlayer::SetScopeValue(int trace, ScopeField field, int value) {
     if (value)
       scope_symmetry_in_use_ = true;
     else
-      traces_[trace].points.clear();
+      traces_[trace].frames.clear();
   }
 }
 void KmlPlayer::FollowScope(int trace) {
   auto& t = traces_[trace];
   t.edits = {};
-  if (!t.on) t.points.clear();
+  if (!t.on) t.frames.clear();
 }
 void KmlPlayer::Unload() {
   scope_symmetry_in_use_ = false;
@@ -1007,20 +1007,37 @@ void KmlPlayer::Effects() {
   for (int index = 0; index < int(traces_.size()); ++index) {
     auto& t = traces_[index];
     if (ScopeValue(index, ScopeField::Enabled)) {
-      for (auto& o : t.osc) {
-        o.sampled = SampleOsc(o);
+      // The ST scans 32 points per frame. Sweep is spacing within that scan,
+      // and phase is its starting position, independent of the previous frame.
+      for (auto& o : t.osc) o.sampled = SampleOsc(o);
+      auto x_amplitude = t.osc[4], y_amplitude = t.osc[5];
+      std::array<Trace::Point, 32> frame;
+      int x_phase = ScopeValue(index, ScopeField::XPhase);
+      int y_phase = ScopeValue(index, ScopeField::YPhase);
+      for (auto& point : frame) {
+        auto coordinate = [&](int phase, ScopeField wave, const Osc& amplitude, int axis) {
+          return t.osc[6 + axis].sampled +
+                 ((ScopeWave(ScopeValue(index, wave))[phase & 255] * SampleOsc(amplitude)) >> 7);
+        };
+        int colour = ScopeEdited(index, ScopeField::Colour)
+                         ? ScopeValue(index, ScopeField::Colour)
+                         : (SampleOsc(t.osc[9]) + (t.osc[9].wave > 0 ? 8 : 0)) & 15;
+        point = {{160 + coordinate(x_phase, ScopeField::XWave, x_amplitude, 0),
+                  100 + coordinate(y_phase, ScopeField::YWave, y_amplitude, 1)}, colour};
+        x_phase += ScopeValue(index, ScopeField::XSweep);
+        y_phase += ScopeValue(index, ScopeField::YSweep);
+        if (x_amplitude.wave > 0) x_amplitude.phase = (x_amplitude.phase + x_amplitude.speed) & 255;
+        if (y_amplitude.wave > 0) y_amplitude.phase = (y_amplitude.phase + y_amplitude.speed) & 255;
+        // Colour runs across the scan. Amplitude scans restart one sample later next frame.
+        if (t.osc[9].wave > 0) t.osc[9].phase = (t.osc[9].phase + t.osc[9].speed) & 255;
+      }
+      for (int i = 0; i < 9; ++i) {
+        auto& o = t.osc[i];
         if (o.wave > 0) o.phase = (o.phase + o.speed) & 255;
       }
-      t.x = (t.x + ScopeValue(index, ScopeField::XSweep)) & 255;
-      t.y = (t.y + ScopeValue(index, ScopeField::YSweep)) & 255;
-      auto coordinate = [&](int phase, ScopeField wave, ScopeField offset, int axis) {
-        return t.osc[6 + axis].sampled +
-               ScopeWave(ScopeValue(index, wave))[(phase + ScopeValue(index, offset)) & 255] *
-                   t.osc[4 + axis].sampled / 128;
-      };
-      t.points.push_back({160 + coordinate(t.x, ScopeField::XWave, ScopeField::XPhase, 0),
-                          100 + coordinate(t.y, ScopeField::YWave, ScopeField::YPhase, 1)});
-      while (t.points.size() > size_t(ScopeValue(index, ScopeField::Trail))) t.points.pop_front();
+      t.frames.push_back(frame);
+      const int trail = std::max(1, ScopeValue(index, ScopeField::Trail) & 31);
+      while (t.frames.size() > size_t(trail)) t.frames.pop_front();
     }
   }
 }
@@ -1029,24 +1046,27 @@ void KmlPlayer::DrawEffects(int w, int h, int star_symmetry) {
     const auto& t = traces_[index];
     if (ScopeValue(index, ScopeField::Enabled)) {
       const bool laser = ScopeValue(index, ScopeField::Laser) != 0;
-      const int colour = ScopeValue(index, ScopeField::Colour);
-      std::array<SDL_Point, 8> previous{};
-      bool first = true;
-      for (auto pt : t.points) {
-        if (laser) {
-          // Atari Line-A lasers always use the selected pre-symmetry nodes, even in bypass.
-          for (int i = 0; i < 8; ++i)
-            if (sym_[0] & (1 << i)) {
-              auto q = PlotSymmetryCopy(pt.x, pt.y, i);
-              SDL_Point p{int(q.x * w / 320.f), int(q.y * h / 200.f)};
-              if (!first) canvas.EffectLine(previous[i].x, previous[i].y, p.x, p.y, colour);
-              previous[i] = p;
-            }
-        } else
-          Transform(pt.x, pt.y, [&](SDL_Point p) {
-            canvas.EffectRect(p.x * w / 320.f, p.y * h / 200.f, 1, 1, colour);
-          });
-        first = false;
+      for (const auto& frame : t.frames) {
+        std::array<SDL_Point, 8> previous{};
+        bool first = true;
+        for (const auto& point : frame) {
+          auto pt = point.position;
+          if (laser) {
+            // Atari Line-A lasers use pre-symmetry alone, even in bypass.
+            for (int i = 0; i < 8; ++i)
+              if (sym_[0] & (1 << i)) {
+                auto q = PlotSymmetryCopy(pt.x, pt.y, i);
+                SDL_Point p{int(q.x * w / 320.f), int(q.y * h / 200.f)};
+                if (first) previous[i] = p;
+                canvas.EffectLine(previous[i].x, previous[i].y, p.x, p.y, point.colour);
+                previous[i] = p;
+              }
+          } else
+            Transform(pt.x, pt.y, [&](SDL_Point p) {
+              canvas.EffectRect(p.x * w / 320.f, p.y * h / 200.f, 1, 1, point.colour);
+            });
+          first = false;
+        }
       }
     }
   }
@@ -1161,7 +1181,7 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
             scope_symmetry_in_use_ = true;
             seed_scope_symmetry_ = false;
           }
-          if (!ScopeValue(i, ScopeField::Enabled)) traces_[i].points.clear();
+          if (!ScopeValue(i, ScopeField::Enabled)) traces_[i].frames.clear();
         }
       break;
     case SSTATE:

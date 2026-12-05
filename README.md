@@ -251,7 +251,7 @@ Expandor motion interpolated between steps. The native player runs KML on eight 
 #### Live Sillyscope
 
 1. In **Scripts & Examples**, choose **DEMO2**, play **Cross-swept laser** (key **1**), then click **Sillyscope**. To start a fresh trace with no bank loaded, open **Tools → Sillyscope**.
-2. Select **Trace 1** or **Trace 2**. The highlighted X and Y waveforms and slider values show the current settings. Try increasing **Trail length**, then change **X sweep** to see how the path changes. The **−** and **+** buttons step by one.
+2. Select **Trace 1** or **Trace 2**. The highlighted X and Y waveforms and slider values show the current settings. Each frame scans 32 points. **X sweep** controls their waveform spacing, and **Trail length** retains up to 31 complete scans. The **−** and **+** buttons step by one.
 3. Pick a colour or switch between **Dots** and **Lines**. Each adjustment takes control of that setting while KML continues driving the others. **Follow KML** releases all live edits on the selected trace. Live edits last until you release them, stop playback, or load another bank.
 4. With a trace running, click **Edit** in the **Symmetry** strip. **Pre-sym** selects copies before the main plot effects, and **Post-sym** selects copies afterwards. **Dots** follow both stages when enabled. **Lines** always use the selected Pre-sym points, even when Pre-sym is off, and skip Post-sym and the other plot effects. Try **Four-way** on Pre-sym, switch it **Off**, then switch the trace between **Lines** and **Dots**. The dock and KML share these settings for both traces.
 
