@@ -303,6 +303,7 @@ void KmlPlayer::Stop() {
   stars_.clear();
   for (auto& t : traces_) {
     t.edits = {};
+    t.modulation_edits = {};
     t.on = 0;
     t.frames.clear();
   }
@@ -605,35 +606,49 @@ int KmlPlayer::SampleOsc(const Osc& o) const {
   return o.wave < 1 ? o.phase : (ScopeWave(o.wave)[o.phase & 255] * o.amplitude) >> 7;
 }
 
+ScopeOscillator KmlPlayer::ScopeModulation(int trace, int parameter) const {
+  const auto& t = traces_[trace];
+  if (auto value = t.edits[int(scope_parameters[parameter])]) return {-1, *value, 0, 0, *value};
+  return t.modulation_edits[parameter].value_or(t.osc[parameter]);
+}
+void KmlPlayer::SetScopeModulation(int trace, int parameter, ScopeOscillator oscillator) {
+  auto& t = traces_[trace];
+  oscillator.wave = std::clamp(oscillator.wave, -1, 8);
+  oscillator.speed = std::clamp(oscillator.speed, -128, 127);
+  oscillator.sampled = SampleOsc(oscillator);
+  t.modulation_edits[parameter] = oscillator;
+  t.edits[int(scope_parameters[parameter])].reset();
+}
 int KmlPlayer::ScopeValue(int trace, ScopeField field) const {
   const auto& t = traces_[trace];
   if (auto edit = t.edits[int(field)]) return *edit;
   using enum ScopeField;
   switch (field) {
-    case Enabled:
-      return t.on;
-    case Laser:
-      return t.laser;
-    case XWave:
-      return ((t.xwave - 1) & 7) + 1;
-    case YWave:
-      return ((t.ywave - 1) & 7) + 1;
+    case Enabled: return t.on;
+    case Laser: return t.laser;
+    case XWave: return ((t.xwave - 1) & 7) + 1;
+    case YWave: return ((t.ywave - 1) & 7) + 1;
+    default: break;
+  }
+  const auto found = std::find(scope_parameters.begin(), scope_parameters.end(), field);
+  if (found == scope_parameters.end()) return 0;
+  const auto oscillator = ScopeModulation(trace, int(found - scope_parameters.begin()));
+  const int value = oscillator.sampled;
+  switch (field) {
     case XSweep:
-    case YSweep:
-      return ((t.osc[int(field) - int(XSweep)].sampled + 128) & 255) - 128;
+    case YSweep: return ((value + 128) & 255) - 128;
     case XPhase:
-    case YPhase:
-      return t.osc[2 + int(field) - int(XPhase)].sampled & 255;
-    case Trail:
-      return (t.osc[8].sampled + (t.osc[8].wave > 0 ? 16 : 0)) & 31;
-    case Colour:
-      return (t.osc[9].sampled + (t.osc[9].wave > 0 ? 8 : 0)) & 15;
-    default:
-      return 0;
+    case YPhase: return value & 255;
+    case Trail: return (value + (oscillator.wave > 0 ? 16 : 0)) & 31;
+    case Colour: return (value + (oscillator.wave > 0 ? 8 : 0)) & 15;
+    default: return value;
   }
 }
 bool KmlPlayer::ScopeEdited(int trace, ScopeField field) const {
-  return traces_[trace].edits[int(field)].has_value();
+  if (traces_[trace].edits[int(field)]) return true;
+  auto found = std::find(scope_parameters.begin(), scope_parameters.end(), field);
+  return found != scope_parameters.end() &&
+         traces_[trace].modulation_edits[found - scope_parameters.begin()].has_value();
 }
 void KmlPlayer::SetScopeValue(int trace, ScopeField field, int value) {
   traces_[trace].edits[int(field)] = value;
@@ -647,6 +662,7 @@ void KmlPlayer::SetScopeValue(int trace, ScopeField field, int value) {
 void KmlPlayer::FollowScope(int trace) {
   auto& t = traces_[trace];
   t.edits = {};
+  t.modulation_edits = {};
   if (!t.on) t.frames.clear();
 }
 void KmlPlayer::Unload() {
@@ -1017,18 +1033,21 @@ void KmlPlayer::Effects() {
       // The ST scans 32 points per frame. Sweep is spacing within that scan,
       // and phase is its starting position, independent of the previous frame.
       for (auto& o : t.osc) o.sampled = SampleOsc(o);
-      auto x_amplitude = t.osc[4], y_amplitude = t.osc[5];
+      for (auto& edit : t.modulation_edits)
+        if (edit) edit->sampled = SampleOsc(*edit);
+      auto x_amplitude = ScopeModulation(index, 4), y_amplitude = ScopeModulation(index, 5);
+      auto& colour_osc = t.modulation_edits[9] ? *t.modulation_edits[9] : t.osc[9];
       std::array<Trace::Point, 32> frame;
       int x_phase = ScopeValue(index, ScopeField::XPhase);
       int y_phase = ScopeValue(index, ScopeField::YPhase);
       for (auto& point : frame) {
         auto coordinate = [&](int phase, ScopeField wave, const Osc& amplitude, int axis) {
-          return t.osc[6 + axis].sampled +
+          return ScopeValue(index, axis == 0 ? ScopeField::XCentre : ScopeField::YCentre) +
                  ((ScopeWave(ScopeValue(index, wave))[phase & 255] * SampleOsc(amplitude)) >> 7);
         };
-        int colour = ScopeEdited(index, ScopeField::Colour)
+        int colour = t.edits[int(ScopeField::Colour)].has_value()
                          ? ScopeValue(index, ScopeField::Colour)
-                         : (SampleOsc(t.osc[9]) + (t.osc[9].wave > 0 ? 8 : 0)) & 15;
+                         : (SampleOsc(colour_osc) + (colour_osc.wave > 0 ? 8 : 0)) & 15;
         point = {{160 + coordinate(x_phase, ScopeField::XWave, x_amplitude, 0),
                   100 + coordinate(y_phase, ScopeField::YWave, y_amplitude, 1)}, colour};
         x_phase += ScopeValue(index, ScopeField::XSweep);
@@ -1036,12 +1055,16 @@ void KmlPlayer::Effects() {
         if (x_amplitude.wave > 0) x_amplitude.phase = (x_amplitude.phase + x_amplitude.speed) & 255;
         if (y_amplitude.wave > 0) y_amplitude.phase = (y_amplitude.phase + y_amplitude.speed) & 255;
         // Colour runs across the scan. Amplitude scans restart one sample later next frame.
-        if (t.osc[9].wave > 0) t.osc[9].phase = (t.osc[9].phase + t.osc[9].speed) & 255;
+        if (colour_osc.wave > 0) colour_osc.phase = (colour_osc.phase + colour_osc.speed) & 255;
       }
       for (int i = 0; i < 9; ++i) {
         auto& o = t.osc[i];
         if (o.wave > 0) o.phase = (o.phase + o.speed) & 255;
+        if (auto& edit = t.modulation_edits[i]; edit && edit->wave > 0)
+          edit->phase = (edit->phase + edit->speed) & 255;
       }
+      if (t.modulation_edits[9] && t.osc[9].wave > 0)
+        t.osc[9].phase = (t.osc[9].phase + 32 * t.osc[9].speed) & 255;
       t.frames.push_back(frame);
       const int trail = std::max(1, ScopeValue(index, ScopeField::Trail) & 31);
       while (t.frames.size() > size_t(trail)) t.frames.pop_front();

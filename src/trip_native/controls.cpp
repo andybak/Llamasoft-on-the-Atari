@@ -559,9 +559,23 @@ struct ScopeSlider {
 };
 constexpr ScopeSlider scope_sliders[] = {{ScopeField::XSweep, "X sweep", -128, 127},
                                          {ScopeField::YSweep, "Y sweep", -128, 127},
+                                         {ScopeField::Trail, "Trail length", 0, 31},
+                                         {ScopeField::XAmplitude, "X amplitude", -400, 400},
+                                         {ScopeField::YAmplitude, "Y amplitude", -400, 400},
+                                         {ScopeField::XCentre, "X centre", -500, 500},
+                                         {ScopeField::YCentre, "Y centre", -500, 500},
                                          {ScopeField::XPhase, "X phase", 0, 255},
-                                         {ScopeField::YPhase, "Y phase", 0, 255},
-                                         {ScopeField::Trail, "Trail length", 0, 31}};
+                                         {ScopeField::YPhase, "Y phase", 0, 255}};
+constexpr ScopeSlider scope_modulation[] = {{ScopeField::XSweep, "X sweep", -128, 127},
+                                           {ScopeField::YSweep, "Y sweep", -128, 127},
+                                           {ScopeField::XPhase, "X phase", 0, 255},
+                                           {ScopeField::YPhase, "Y phase", 0, 255},
+                                           {ScopeField::XAmplitude, "X amplitude", -400, 400},
+                                           {ScopeField::YAmplitude, "Y amplitude", -400, 400},
+                                           {ScopeField::XCentre, "X centre", -500, 500},
+                                           {ScopeField::YCentre, "Y centre", -500, 500},
+                                           {ScopeField::Trail, "Trail length", 0, 31},
+                                           {ScopeField::Colour, "Colour", 0, 15}};
 struct StarSlider {
   StarParam field;
   const char* name;
@@ -701,9 +715,30 @@ void Controls::ScopePanel(const SDL_FPoint* press) {
   if (LiveButton(press, {x + 230, 52, 82, 26}, lines ? "Lines" : "Dots", lines))
     scripts.SetScopeValue(trace, ScopeField::Laser, !lines);
 
+  constexpr const char* pages[] = {"Trace", "Geometry", "Modulation"};
+  for (int i = 0; i < 3; ++i)
+    if (LiveButton(press, {x + 105 * i, 90, 101, 25}, pages[i], scope_page_ == i))
+      scope_page_ = i;
+  if (scope_page_ == 2) {
+    ScopeModulationPanel(press);
+    return;
+  }
+  if (scope_page_ == 1) {
+    const float step = std::clamp((height_ - dock - 190.f) / 6, 24.f, 44.f);
+    for (int i = 3; i < int(std::size(scope_sliders)); ++i) {
+      const auto& slider = scope_sliders[i];
+      if (auto edit = LiveSlider(press, x, 130 + (i - 3) * step, slider.name, slider.low, slider.high,
+                                 scripts.ScopeValue(trace, slider.field), scripts.ScopeEdited(trace, slider.field),
+                                 Drag::ScopeSlider, scope_slider_, i))
+        scripts.SetScopeValue(trace, slider.field, *edit);
+    }
+    if (LiveButton(press, {x, 140 + 6 * step, 105, 25}, "Follow KML")) scripts.FollowScope(trace);
+    return;
+  }
+
   for (int axis = 0; axis < 2; ++axis) {
     auto field = axis == 0 ? ScopeField::XWave : ScopeField::YWave;
-    float y = 90.f + 34 * axis;
+    float y = 128.f + 34 * axis;
     if (!press)
       Text(x, y + 5, axis == 0 ? "X wave" : "Y wave", 14, scripts.ScopeEdited(trace, field) ? accent : ink);
     for (int wave = 1; wave <= 8; ++wave) {
@@ -726,10 +761,10 @@ void Controls::ScopePanel(const SDL_FPoint* press) {
     }
   }
 
-  const float step = std::clamp((height_ - dock - 270.f) / 5, 20.f, 40.f);
-  for (int i = 0; i < int(std::size(scope_sliders)); ++i) {
+  const float step = std::clamp((height_ - dock - 312.f) / 3, 22.f, 40.f);
+  for (int i = 0; i < 3; ++i) {
     const auto& slider = scope_sliders[i];
-    const float y = 164 + i * step;
+    const float y = 204 + i * step;
     const int value = scripts.ScopeValue(trace, slider.field);
     if (auto edit =
             LiveSlider(press, x, y, slider.name, slider.low, slider.high, value,
@@ -738,7 +773,7 @@ void Controls::ScopePanel(const SDL_FPoint* press) {
       return;
     }
   }
-  const float y = 165 + 5 * step;
+  const float y = 205 + 3 * step;
   if (!press) Text(x, y + 2, "Colour", 14, scripts.ScopeEdited(trace, ScopeField::Colour) ? accent : ink);
   const auto colours = scripts.Displayed(palette.colours);
   int current = scripts.ScopeValue(trace, ScopeField::Colour);
@@ -759,6 +794,75 @@ void Controls::ScopePanel(const SDL_FPoint* press) {
   if (LiveButton(press, {x, y + 34, 95, 25}, "Follow KML", false, edited)) scripts.FollowScope(trace);
   if (!press) Text(x + 104, y + 38, edited ? "Live edits on this trace" : "Following KML", 12, muted);
   if (!lines) DotShapeButtons(press, x, y + 68, 3 + trace);
+}
+
+void Controls::MoveScopeModulation(float x) {
+  auto oscillator = scripts.ScopeModulation(scope_trace_, scope_parameter_);
+  const auto& field = scope_modulation[scope_parameter_];
+  const int limit = std::max(std::abs(field.low), std::abs(field.high));
+  int low = field.low, high = field.high;
+  if (oscillator.wave > 0) {
+    const int lows[] = {-128, -limit, 0}, highs[] = {127, limit, 255};
+    low = lows[scope_mod_slider_];
+    high = highs[scope_mod_slider_];
+  }
+  int value = LiveSliderValue(x, width_ - PanelWidth() + 16, low, high);
+  if (oscillator.wave < 1 || scope_mod_slider_ == 2) oscillator.phase = value;
+  else if (scope_mod_slider_ == 0) oscillator.speed = value;
+  else oscillator.amplitude = value;
+  scripts.SetScopeModulation(scope_trace_, scope_parameter_, oscillator);
+}
+
+void Controls::ScopeModulationPanel(const SDL_FPoint* press) {
+  const float x = width_ - PanelWidth() + 16;
+  for (int direction : {-1, 1})
+    if (LiveButton(press, {x + (direction < 0 ? 0 : 280), 132, 32, 25}, direction < 0 ? "<" : ">"))
+      scope_parameter_ = (scope_parameter_ + direction + 10) % 10;
+  const auto& field = scope_modulation[scope_parameter_];
+  if (!press) {
+    Text(x + 44, 136, field.name, 14, ink);
+    Text(x, 160, "Modulation wave", 12, muted);
+  }
+  auto oscillator = scripts.ScopeModulation(scope_trace_, scope_parameter_);
+  for (int wave = 1; wave <= 8; ++wave) {
+    const auto label = std::to_string(wave);
+    if (LiveButton(press, {x + (wave - 1) * 39, 176, 35, 26}, label.c_str(), oscillator.wave == wave)) {
+      if (oscillator.wave != wave) {
+        oscillator.wave = wave;
+        oscillator.phase = 0;
+        oscillator.speed = 1;
+        oscillator.amplitude = std::min(128, std::max(std::abs(field.low), std::abs(field.high)));
+      }
+      scripts.SetScopeModulation(scope_trace_, scope_parameter_, oscillator);
+      scripts.SetScopeValue(scope_trace_, ScopeField::Enabled, 1);
+    }
+  }
+  if (LiveButton(press, {x, 214, 100, 25}, "Constant", oscillator.wave < 1)) {
+    oscillator = {-1, scripts.ScopeValue(scope_trace_, field.field)};
+    scripts.SetScopeModulation(scope_trace_, scope_parameter_, oscillator);
+  }
+  if (LiveButton(press, {x + 204, 214, 108, 25}, "Follow KML")) {
+    scripts.FollowScope(scope_trace_);
+    return;
+  }
+  if (oscillator.wave < 1) {
+    if (auto value = LiveSlider(press, x, 252, "Value", field.low, field.high, oscillator.phase, true,
+                                Drag::ScopeModSlider, scope_mod_slider_, 0)) {
+      oscillator.phase = *value;
+      scripts.SetScopeModulation(scope_trace_, scope_parameter_, oscillator);
+    }
+    return;
+  }
+  const int limit = std::max(std::abs(field.low), std::abs(field.high));
+  const char* names[] = {"Speed", "Amount", "Phase"};
+  const int low[] = {-128, -limit, 0}, high[] = {127, limit, 255};
+  int* values[] = {&oscillator.speed, &oscillator.amplitude, &oscillator.phase};
+  for (int i = 0; i < 3; ++i)
+    if (auto value = LiveSlider(press, x, 252 + 38.f * i, names[i], low[i], high[i], *values[i], true,
+                                Drag::ScopeModSlider, scope_mod_slider_, i)) {
+      *values[i] = *value;
+      scripts.SetScopeModulation(scope_trace_, scope_parameter_, oscillator);
+    }
 }
 
 void Controls::OpenWaves(WavePage page) {
@@ -2472,6 +2576,10 @@ void Controls::Move(float x, float y, Patterns& patterns) {
     int value = LiveSliderValue(x, width_ - PanelWidth() + 16, dot_slider_ == 0 ? 1 : 0,
                                 dot_slider_ == 0 ? 16 : 100);
     (dot_slider_ == 0 ? dot_sizes : dot_softness)[dot_tool_] = value;
+    return;
+  }
+  if (drag_ == Drag::ScopeModSlider) {
+    MoveScopeModulation(x);
     return;
   }
   if (drag_ == Drag::ScopeSlider) {

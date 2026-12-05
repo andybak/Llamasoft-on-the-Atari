@@ -104,6 +104,7 @@ class Controls : public InstrumentSettings {
     Range,
     Speed,
     ScopeSlider,
+    ScopeModSlider,
     DotSlider,
     StarSlider,
     StarOrigin,
@@ -199,6 +200,8 @@ class Controls : public InstrumentSettings {
   int dot_tool_ = 0, dot_slider_ = 0;
   void DotShapeButtons(const SDL_FPoint* press, float x, float y, int tool);
   void ScopePanel(const SDL_FPoint* press);
+  void ScopeModulationPanel(const SDL_FPoint* press);
+  void MoveScopeModulation(float x);
   void OpenStarfield();
   void StarPanel(const SDL_FPoint* press);
   void MoveStarSlider(float x);
@@ -218,6 +221,7 @@ class Controls : public InstrumentSettings {
   int star_slider_ = 0;
   void MoveScopeSlider(float x);
   int scope_trace_ = 0, scope_slider_ = 0;
+  int scope_page_ = 0, scope_parameter_ = 2, scope_mod_slider_ = 0;
   SDL_Point rotation_pivot_{};
   SDL_Point decay_pivot_{};
   bool rotate_all_levels_ = true;

@@ -12,7 +12,11 @@
 
 namespace trip_native {
 class Controls;
-enum class ScopeField { Enabled, Laser, XWave, YWave, XSweep, YSweep, XPhase, YPhase, Trail, Colour, Count };
+struct ScopeOscillator {
+  int wave = -1, phase = 0, speed = 0, amplitude = 0;
+  int sampled = 0;
+};
+enum class ScopeField { Enabled, Laser, XWave, YWave, XSweep, YSweep, XPhase, YPhase, Trail, Colour, XAmplitude, YAmplitude, XCentre, YCentre, Count };
 // Indices of the original KML star registers in KmlMachine::system.
 enum class StarParam {
   VelocityX = 3,
@@ -93,6 +97,12 @@ class KmlPlayer final : public KmlHost {
   void SetSpin(StarSpin spin);
   bool HasStarEdits() const;
   void FollowStarfield();
+  static constexpr std::array<ScopeField, 10> scope_parameters{
+      ScopeField::XSweep, ScopeField::YSweep, ScopeField::XPhase, ScopeField::YPhase,
+      ScopeField::XAmplitude, ScopeField::YAmplitude, ScopeField::XCentre, ScopeField::YCentre,
+      ScopeField::Trail, ScopeField::Colour};
+  ScopeOscillator ScopeModulation(int trace, int parameter) const;
+  void SetScopeModulation(int trace, int parameter, ScopeOscillator oscillator);
   int ScopeValue(int trace, ScopeField field) const;
   bool ScopeEdited(int trace, ScopeField field) const;
   void SetScopeValue(int trace, ScopeField field, int value);
@@ -175,14 +185,12 @@ class KmlPlayer final : public KmlHost {
     std::array<ColourWave, 3> rgb{};
   };
   std::array<std::array<Cycle, 4>, 200> cycles_{};
-  struct Osc {
-    int wave = -1, phase = 0, speed = 0, amplitude = 0;
-    int sampled = 0;
-  };
+  using Osc = ScopeOscillator;
   int SampleOsc(const Osc& oscillator) const;
   struct Trace {
     int on = 0, laser = 0, xwave = 1, ywave = 1;
     std::array<Osc, 10> osc{};
+    std::array<std::optional<Osc>, 10> modulation_edits{};
     std::array<std::optional<int>, int(ScopeField::Count)> edits{};
     struct Point {
       SDL_Point position;

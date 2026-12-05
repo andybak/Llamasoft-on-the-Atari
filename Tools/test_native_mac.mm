@@ -419,7 +419,7 @@ void CheckDotShapes() {
   click(815, 66);  // Sillyscope
   ui.scripts.SetScopeValue(0, ScopeField::Laser, 1);
   click(900, 65);  // Switch to Dots
-  click(880, 445); // Trace 1 dot settings
+  click(880, 405); // Trace 1 dot settings
   click(880, 105); // Soft circle for trace 1
   click(900, 149); // Increase dot size
   Check(ui.dot_shapes[3] == DotShape::SoftCircle && ui.dot_shapes[4] == DotShape::Square,
@@ -525,6 +525,65 @@ void CheckScopeScan() {
   player.DrawEffects(960, 600, 1);
   Check(player.canvas.Peek(158, 100) == 15 && player.canvas.Peek(162, 100) == 15 &&
             player.canvas.Peek(163, 100) == 0, "scope dot size grows around its original centre");
+}
+
+void CheckScopeModulation() {
+  Controls ui(nullptr);
+  Patterns patterns;
+  Gesture gesture;
+  ui.Resize(960, 600);
+  auto& player = ui.scripts;
+  auto click = [&](float x, float y) {
+    Check(ui.Press(x, y, patterns, gesture, 0, nullptr), "scope parameter controls");
+    ui.EndEdit(patterns);
+  };
+  click(595, 560); // Tools
+  click(815, 66);  // Sillyscope
+  click(880, 100); // Modulation
+  click(650, 190); // Wave 1 for X phase, initially constant.
+  Check(player.ScopeModulation(0, 2).wave == 1 && player.ScopeValue(0, ScopeField::Enabled),
+        "choosing a modulation wave enables the selected trace");
+  Check(player.ScopeModulation(1, 2).wave < 1, "trace modulation is independent");
+  player.canvas.Resize(320, 200);
+  player.SetScopeValue(0, ScopeField::Trail, 0);
+  auto frame = [&] {
+    player.Tick(ui, patterns, 0, 160, 100, 0);
+    player.canvas.BeginEffects();
+    player.DrawEffects(320, 200, 1);
+    std::vector<SDL_Color> pixels(320 * 200);
+    PaletteColours palette{};
+    palette[15] = {255, 255, 255, 255};
+    player.canvas.WritePixels(pixels.data(), 320 * sizeof(SDL_Color), palette);
+    return pixels;
+  };
+  const auto first = frame();
+  frame();
+  const auto moved = frame();
+  Check(player.ScopeValue(0, ScopeField::XPhase) != 0 &&
+            std::memcmp(first.data(), moved.data(), first.size() * sizeof(SDL_Color)) != 0,
+        "live phase modulation animates complete traces across frames");
+  KmlArgs native_phase{1, -1, 77};
+  player.Command(KmlOp::XPHASE, native_phase, 0);
+  frame();
+  Check(player.ScopeModulation(0, 2).wave == 1, "KML writes preserve the live modulation override");
+  click(795, 100); // Geometry
+  click(800, 140); // X amplitude
+  Check(player.ScopeEdited(0, ScopeField::XAmplitude), "geometry exposes live amplitude editing");
+  player.SetScopeValue(0, ScopeField::XAmplitude, 0);
+  const auto collapsed = frame();
+  for (int y = 0; y < 200; ++y)
+    for (int x = 0; x < 320; ++x)
+      if (collapsed[y * 320 + x].r) Check(x == 159 || x == 160, "live amplitude controls the trace and its mirrored copy");
+  player.FollowScope(0);
+  Check(player.ScopeModulation(0, 2).wave < 1 && player.ScopeValue(0, ScopeField::XPhase) == 77 &&
+            !player.ScopeEdited(0, ScopeField::XAmplitude), "Follow KML releases modulation and geometry edits");
+  player.SetScopeModulation(0, 2, {1, 0, 2, 128});
+  player.SetScopeValue(0, ScopeField::Enabled, 0);
+  const auto phase = player.ScopeModulation(0, 2).phase;
+  frame();
+  Check(player.ScopeModulation(0, 2).phase == phase, "disabled traces pause their own modulation");
+  player.Stop();
+  Check(!player.ScopeEdited(0, ScopeField::XPhase), "stopping releases live oscillators");
 }
 
 void CheckScopeSymmetry() {
@@ -883,6 +942,7 @@ int main() {
     CheckWaveMultiplier();
     CheckDotShapes();
     CheckScopeScan();
+    CheckScopeModulation();
     CheckScopeSymmetry();
     CheckStarfieldTrails();
     CheckStarEmitter();
