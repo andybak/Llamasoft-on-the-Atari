@@ -20,6 +20,7 @@ namespace {
 
 std::vector<SDL_Gamepad*> g_pads;  // in connection order: [0] = player 1
 bool g_keys[SDL_SCANCODE_COUNT] = {};
+TripKeyboard g_trip_keyboard;
 Mode g_mode = Mode::kLlamatron;
 bool g_gridrunner = false;  // Gridrunner's controls (gridrunner.cpp) instead of Llamatron's
 float g_mouse_x = 0, g_mouse_y = 0;  // generic: right stick movement not sent yet
@@ -154,7 +155,7 @@ bool HandleEvent(const SDL_Event& e, st::Machine* m) {
       return true;
     }
     if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && !e.key.repeat)
-      if (uint8_t code = StScancode(e.key.scancode)) m->KeyEvent(code, e.type == SDL_EVENT_KEY_DOWN);
+      if (uint8_t code = g_trip_keyboard.Scancode(e.key)) m->KeyEvent(code, e.type == SDL_EVENT_KEY_DOWN);
     return false;
   }
   if (g_mode == Mode::kRmc || g_mode == Mode::kAndes || g_mode == Mode::kDefender2 || g_mode == Mode::kHardcore || g_mode == Mode::kDocs || g_mode == Mode::kPhotonStorm) {  // the pad is polled (stgames::Update)
@@ -224,6 +225,7 @@ bool QuitRequested() { return g_quit || grid::QuitRequested() || stgames::QuitRe
 bool HintAtTop() { return g_mode == Mode::kTripATron; }
 
 void SetMode(Mode mode) {
+  g_trip_keyboard = {};
   g_mode = mode;
   g_gridrunner = mode == Mode::kGridrunner;
 }

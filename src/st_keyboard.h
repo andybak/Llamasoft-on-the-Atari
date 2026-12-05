@@ -64,4 +64,28 @@ inline uint8_t StScancode(SDL_Scancode k) {
     default: return 0;
   }
 }
+// Remember the key chosen on press so releasing Option first still releases the keypad key.
+class TripKeyboard {
+ public:
+  uint8_t Scancode(const SDL_KeyboardEvent& event) {
+    const auto key = event.scancode;
+    if (key < SDL_SCANCODE_UNKNOWN || key >= SDL_SCANCODE_COUNT) return 0;
+    if (event.type == SDL_EVENT_KEY_UP) {
+      const uint8_t code = pressed_[key];
+      pressed_[key] = 0;
+      return code;
+    }
+    uint8_t code = StScancode(key);
+    if (event.mod & SDL_KMOD_ALT) {
+      static constexpr uint8_t digits[] = {0x6D, 0x6E, 0x6F, 0x6A, 0x6B, 0x6C, 0x67, 0x68, 0x69};
+      if (key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_9) code = digits[key - SDL_SCANCODE_1];
+      if (key == SDL_SCANCODE_0) code = 0x70;
+    }
+    pressed_[key] = code;
+    return code;
+  }
+
+ private:
+  uint8_t pressed_[SDL_SCANCODE_COUNT] = {};
+};
 }  // namespace input

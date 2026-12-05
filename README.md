@@ -232,6 +232,8 @@ Trip-A-Tron's harshest flashing palettes are calmed into gentle pulses.
 
 ### Standalone native Trip-A-Tron port
 
+In the ST emulator, hold **Option** (Mac) or **Alt** and press a number-row digit **0–9** to send the corresponding numeric keypad key to Trip-A-Tron. This also works with KML scripts assigned to keypad keys.
+
 Build the `tripatron` CMake target and launch `build\tripatron.exe` on Windows or `build/Trip-A-Tron.app` on macOS. On Mac, place the original `game/Trip-A-Tron/TRIP1.TOS` next to the app (or inside `Contents/Resources`) to use the demo gallery. The native instrument runs
 directly on Windows and needs no Atari disk. It implements three pattern types from the manual's Pattern
 Edit chapter. With the collection's Atari data present, it opens the original demo banks automatically. **Decay** adds successive levels and shifts the colours
