@@ -292,6 +292,63 @@ void CheckWaveMultiplier() {
   Check(player.Clock(2).multiplier == 10 && player.Clock(2).phase == 0, "independent wave clocks");
 }
 
+void CheckCanvasPresentation(SDL_Window* window) {
+  auto renderer = SDL_CreateRenderer(window, nullptr);
+  Check(renderer != nullptr, SDL_GetError());
+  {
+    auto target = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_TARGET, 128, 128);
+    Check(target != nullptr && SDL_SetRenderTarget(renderer, target), "GPU dot target");
+    KmlCanvas canvas;
+    canvas.Resize(128, 128);
+    PaletteColours palette{};
+    palette[1] = {240, 20, 40, 255};
+    palette[2] = {20, 40, 240, 255};
+    palette[3] = {20, 240, 20, 255};
+    canvas.EffectDot({16, 16, 80, 80}, 1, DotShape::SoftCircle, 1, 70);
+    canvas.EffectDot({50, 50, 60, 60}, 2, DotShape::SoftCircle);
+    canvas.EffectRect(65, 65, 10, 10, 3);
+    canvas.EffectLine(15, 25, 35, 25, 3);
+    std::array<SDL_Color, 128 * 128> reference;
+    auto compare = [&] {
+      canvas.WritePixels(reference.data(), 128 * sizeof(SDL_Color), palette);
+      canvas.Present(renderer, palette);
+      auto capture = SDL_RenderReadPixels(renderer, nullptr);
+      Check(capture != nullptr, "GPU dot capture");
+      auto rgba = SDL_ConvertSurface(capture, SDL_PIXELFORMAT_RGBA32);
+      Check(rgba != nullptr, "GPU dot capture format");
+      for (SDL_Point point : {SDL_Point{0, 0}, {20, 25}, {56, 56}, {32, 56}, {64, 60}, {70, 70}, {100, 80}}) {
+        auto row = reinterpret_cast<SDL_Color*>(static_cast<Uint8*>(rgba->pixels) + point.y * rgba->pitch);
+        const auto expected = reference[point.y * 128 + point.x], actual = row[point.x];
+        Check(std::abs(int(expected.r) - actual.r) <= 5 && std::abs(int(expected.g) - actual.g) <= 5 &&
+                  std::abs(int(expected.b) - actual.b) <= 5,
+              "GPU soft dots preserve CPU overlap, opacity and draw order");
+      }
+      SDL_DestroySurface(rgba);
+      SDL_DestroySurface(capture);
+    };
+    compare();
+    palette[1] = {40, 240, 20, 255};
+    compare();
+    canvas.BeginEffects();
+    canvas.EffectRect(65, 65, 10, 10, 3);
+    compare();
+    // Commands on an undisplayed page must not leak into the displayed page.
+    canvas.Select(0);
+    canvas.EffectDot({0, 0, 40, 40}, 2, DotShape::SoftCircle);
+    compare();
+    SDL_Rect clip{4, 4, 120, 120}, restored;
+    SDL_SetRenderClipRect(renderer, &clip);
+    canvas.Present(renderer, palette);
+    SDL_GetRenderClipRect(renderer, &restored);
+    Check(restored.x == clip.x && restored.y == clip.y && restored.w == clip.w && restored.h == clip.h,
+          "effect rendering restores the caller's clip rectangle");
+    SDL_SetRenderClipRect(renderer, nullptr);
+    SDL_SetRenderTarget(renderer, nullptr);
+    SDL_DestroyTexture(target);
+  }
+  SDL_DestroyRenderer(renderer);
+}
+
 void CheckDotShapes() {
   KmlCanvas canvas;
   canvas.Resize(20, 20);
@@ -833,6 +890,7 @@ int main() {
     Check(SDL_Init(SDL_INIT_VIDEO), SDL_GetError());
     auto window = SDL_CreateWindow("Trip-A-Tron test", 800, 600, SDL_WINDOW_HIDDEN);
     Check(window != nullptr, SDL_GetError());
+    CheckCanvasPresentation(window);
     CheckEditor(window);
     CheckMidi();
     SDL_DestroyWindow(window);

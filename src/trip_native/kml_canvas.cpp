@@ -10,7 +10,7 @@ uint8_t KmlCanvas::Pixel(const Page& page, int x, int y) {
   auto it = page.find(Key(x, y));
   return it == page.end() ? 0 : (*it->second)[Index(x, y)];
 }
-void KmlCanvas::Span(Page& page, int y, int x1, int x2, uint8_t colour) {
+void KmlCanvas::Span(Page& page, int y, int x1, int x2, uint8_t colour) const {
   if (y < 0 || y >= height_) return;
   x1 = std::max(0, x1);
   x2 = std::min(width_ - 1, x2);
@@ -29,7 +29,7 @@ void KmlCanvas::Span(Page& page, int y, int x1, int x2, uint8_t colour) {
     x1 += n;
   }
 }
-void KmlCanvas::Line(Page& page, double x, double y, double u, double v, uint8_t colour) {
+void KmlCanvas::Line(Page& page, double x, double y, double u, double v, uint8_t colour) const {
   double t0 = 0, t1 = 1, dx = u - x, dy = v - y;
   auto clip = [&](double p, double q) {
     if (p == 0) return q >= 0;
@@ -63,6 +63,8 @@ void KmlCanvas::Line(Page& page, double x, double y, double u, double v, uint8_t
 }
 void KmlCanvas::Reset() {
   pages_.clear();
+  effect_commands_.clear();
+  effects_rasterized_ = true;
   effects_.clear();
   soft_pixels_.clear();
   logical_ = display_ = picture_ = -1;
@@ -94,6 +96,7 @@ void KmlCanvas::Resize(int w, int h) {
   dirty_ = true;
 }
 void KmlCanvas::Flatten(Page& dst) const {
+  RasterizeEffects();
   std::vector<std::pair<std::pair<int, int>, uint8_t>> quantized;
   for (const auto& [position, blend] : soft_pixels_) {
     auto [x, y] = position;
@@ -124,18 +127,20 @@ void KmlCanvas::Flatten(Page& dst) const {
   }
 }
 void KmlCanvas::BeginEffects() {
-  if (!effects_.empty()) {
-    effects_.clear();
-    soft_pixels_.clear();
-    dirty_ = true;
-  }
+  effect_commands_.clear();
+  effects_.clear();
+  soft_pixels_.clear();
+  effects_rasterized_ = true;
 }
 void KmlCanvas::EffectRect(float x, float y, float w, float h, int colour) {
   if (x + w <= 0 || y + h <= 0 || x >= width_ || y >= height_) return;
-  int left = int(std::floor(x)), right = int(std::ceil(x + w)) - 1;
-  for (int row = std::max(0, int(std::floor(y))); row < std::min(height_, int(std::ceil(y + h))); ++row)
+  effect_commands_.push_back({Effect::Kind::Rectangle, {x, y, w, h}, colour});
+  effects_rasterized_ = false;
+}
+void KmlCanvas::RasterRect(SDL_FRect rect, int colour) const {
+  int left = int(std::floor(rect.x)), right = int(std::ceil(rect.x + rect.w)) - 1;
+  for (int row = std::max(0, int(std::floor(rect.y))); row < std::min(height_, int(std::ceil(rect.y + rect.h))); ++row)
     Span(effects_, row, left, right, 1 + (colour & 15));
-  dirty_ = true;
 }
 void KmlCanvas::SymmetricEffectRect(SDL_FRect rect, int colour, int mask) {
   std::array<SDL_FRect, 8> copies;
@@ -161,40 +166,62 @@ void KmlCanvas::EffectDot(SDL_FRect rect, int colour, DotShape shape, int mask, 
   std::array<SDL_FRect, 8> copies;
   int count = SymmetryCopies(rect, width_, height_, mask, copies);
   for (int i = 0; i < count; ++i) {
-    if (shape == DotShape::Square) {
-      const auto& r = copies[i];
-      EffectRect(r.x, r.y, r.w, r.h, colour);
-      continue;
-    }
-    RasterDot(copies[i], shape, width_, height_, [&](int x, int y, float coverage) {
-      if (coverage >= 1) {
-        Span(effects_, y, x, x, 1 + (colour & 15));
-        return;
-      }
-      auto [entry, added] = soft_pixels_.try_emplace({x, y});
-      auto blend = entry->second;
-      if (added) {
-        const int previous = Pixel(effects_, x, y);
-        blend[previous ? previous - 1 : 16] = 1;
-      }
-      for (auto& weight : blend) weight *= 1 - coverage;
-      blend[colour & 15] += coverage;
-      // Keep an indexed representation for PEEK and the original 16-colour frame formats.
-      Span(effects_, y, x, x, 1 + (colour & 15));
-      soft_pixels_[{x, y}] = blend;
-    }, softness);
+    const auto& r = copies[i];
+    if (r.x + r.w <= 0 || r.y + r.h <= 0 || r.x >= width_ || r.y >= height_) continue;
+    effect_commands_.push_back({Effect::Kind::Dot, r, colour, shape, softness});
+    effects_rasterized_ = false;
   }
-  dirty_ = true;
+}
+void KmlCanvas::RasterDotEffect(SDL_FRect rect, int colour, DotShape shape, float softness) const {
+  if (shape == DotShape::Square) {
+    RasterRect(rect, colour);
+    return;
+  }
+  RasterDot(rect, shape, width_, height_, [&](int x, int y, float coverage) {
+    if (coverage >= 1) {
+      Span(effects_, y, x, x, 1 + (colour & 15));
+      return;
+    }
+    auto [entry, added] = soft_pixels_.try_emplace({x, y});
+    auto blend = entry->second;
+    if (added) {
+      const int previous = Pixel(effects_, x, y);
+      blend[previous ? previous - 1 : 16] = 1;
+    }
+    for (auto& weight : blend) weight *= 1 - coverage;
+    blend[colour & 15] += coverage;
+    Span(effects_, y, x, x, 1 + (colour & 15));
+    soft_pixels_[{x, y}] = blend;
+  }, softness);
 }
 void KmlCanvas::EffectLine(float x, float y, float u, float v, int colour) {
-  Line(effects_, x, y, u, v, 1 + (colour & 15));
-  dirty_ = true;
+  Effect line{Effect::Kind::Line, {x, y, 0, 0}, colour};
+  line.end = {u, v};
+  effect_commands_.push_back(line);
+  effects_rasterized_ = false;
+}
+void KmlCanvas::RasterizeEffects() const {
+  if (effects_rasterized_) return;
+  effects_.clear();
+  soft_pixels_.clear();
+  for (const auto& effect : effect_commands_) {
+    const auto& r = effect.rect;
+    switch (effect.kind) {
+      case Effect::Kind::Rectangle: RasterRect(r, effect.colour); break;
+      case Effect::Kind::Line:
+        Line(effects_, r.x, r.y, effect.end.x, effect.end.y, 1 + (effect.colour & 15));
+        break;
+      case Effect::Kind::Dot: RasterDotEffect(r, effect.colour, effect.shape, effect.softness); break;
+    }
+  }
+  effects_rasterized_ = true;
 }
 void KmlCanvas::Select(int page) {
   if (page < -1 || page >= 256 || page == logical_) return;
   Flatten(pages_[logical_]);
   BeginEffects();
   logical_ = page;
+  dirty_ = true;
 }
 void KmlCanvas::Display(int page) {
   if (page >= -1 && page < 256) {
@@ -221,6 +248,7 @@ void KmlCanvas::Clear() {
   dirty_ = true;
 }
 int KmlCanvas::Peek(int x, int y) const {
+  RasterizeEffects();
   if (x < 0 || y < 0 || x >= 320 || y >= 200 || !width_) return 0;
   int px = int(std::round(x * (width_ - 1) / 319.0)), py = int(std::round(y * (height_ - 1) / 199.0));
   if (auto c = Pixel(effects_, px, py)) return c - 1;
@@ -392,35 +420,44 @@ void KmlCanvas::Image(int id, std::span<const uint8_t> pixels, bool merge) {
   }
   dirty_ = true;
 }
-void KmlCanvas::WritePixels(void* ptr, int pitch, const PaletteColours& pal) const {
-  rendered_palette_ = pal;
+void KmlCanvas::WriteBasePixels(void* ptr, int pitch, const PaletteColours& pal) const {
   static const Page empty;
   auto found = pages_.find(display_);
   const auto& page = found == pages_.end() ? empty : found->second;
   for (int y = 0; y < height_; ++y) {
     auto row = reinterpret_cast<SDL_Color*>(static_cast<uint8_t*>(ptr) + size_t(y) * pitch);
     for (int x = 0; x < width_; x += 64) {
-      int key = Key(x, y), n = std::min(64, width_ - x), offset = Index(x, y);
-      auto base = page.find(key);
-      const uint8_t* line = base == page.end() ? nullptr : base->second->data() + offset;
-      auto overlay = display_ == logical_ ? effects_.find(key) : effects_.end();
-      if (overlay == effects_.end()) {
-        if (!line)
-          std::fill_n(row + x, n, pal[0]);
-        else
-          for (int i = 0; i < n; ++i) row[x + i] = pal[line[i]];
-      } else {
-        const auto* animated = overlay->second->data() + offset;
-        for (int i = 0; i < n; ++i) row[x + i] = pal[animated[i] ? animated[i] - 1 : line ? line[i] : 0];
+      const auto base = page.find(Key(x, y));
+      const int n = std::min(64, width_ - x);
+      if (base == page.end()) std::fill_n(row + x, n, pal[0]);
+      else {
+        const auto* line = base->second->data() + Index(x, y);
+        for (int i = 0; i < n; ++i) row[x + i] = pal[line[i]];
       }
     }
   }
-  if (display_ == logical_)
-    for (const auto& [position, blend] : soft_pixels_) {
-      auto [x, y] = position;
+}
+void KmlCanvas::WritePixels(void* ptr, int pitch, const PaletteColours& pal) const {
+  rendered_palette_ = pal;
+  WriteBasePixels(ptr, pitch, pal);
+  if (display_ != logical_) return;
+  RasterizeEffects();
+  for (const auto& [key, tile] : effects_) {
+    const int left = (key & 65535) * 64, top = (key >> 16) * 64;
+    for (int y = top; y < std::min(top + 64, height_); ++y) {
       auto row = reinterpret_cast<SDL_Color*>(static_cast<uint8_t*>(ptr) + size_t(y) * pitch);
-      row[x] = BlendColour(blend, pal[Pixel(page, x, y)], pal);
+      for (int x = left; x < std::min(left + 64, width_); ++x)
+        if (const auto c = (*tile)[Index(x, y)]) row[x] = pal[c - 1];
     }
+  }
+  const auto found = pages_.find(display_);
+  static const Page empty;
+  const auto& page = found == pages_.end() ? empty : found->second;
+  for (const auto& [position, blend] : soft_pixels_) {
+    auto [x, y] = position;
+    auto row = reinterpret_cast<SDL_Color*>(static_cast<uint8_t*>(ptr) + size_t(y) * pitch);
+    row[x] = BlendColour(blend, pal[Pixel(page, x, y)], pal);
+  }
 }
 void KmlCanvas::Present(SDL_Renderer* r, const PaletteColours& pal) {
   if (!width_ || !height_) return;
@@ -428,18 +465,49 @@ void KmlCanvas::Present(SDL_Renderer* r, const PaletteColours& pal) {
     texture_.reset(
         SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, width_, height_));
     if (!texture_) return;
+    SDL_SetTextureBlendMode(texture_.get(), SDL_BLENDMODE_NONE);
     dirty_ = true;
   }
   if (dirty_ || std::memcmp(pal.data(), previous_.data(), sizeof(previous_))) {
     void* ptr = nullptr;
     int pitch = 0;
     if (!SDL_LockTexture(texture_.get(), nullptr, &ptr, &pitch)) return;
-    WritePixels(ptr, pitch, pal);
+    WriteBasePixels(ptr, pitch, pal);
     SDL_UnlockTexture(texture_.get());
     previous_ = pal;
     dirty_ = false;
   }
   SDL_FRect dst{0, 0, float(width_), float(height_)};
   SDL_RenderTexture(r, texture_.get(), nullptr, &dst);
+  rendered_palette_ = pal;
+  if (display_ != logical_) return;
+  SDL_Rect previous_clip;
+  SDL_GetRenderClipRect(r, &previous_clip);
+  const bool clipped = SDL_RenderClipEnabled(r);
+  SDL_Rect clip{0, 0, width_, height_};
+  if (clipped) SDL_GetRectIntersection(&clip, &previous_clip, &clip);
+  SDL_SetRenderClipRect(r, &clip);
+  SDL_BlendMode previous_blend;
+  SDL_GetRenderDrawBlendMode(r, &previous_blend);
+  SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+  for (const auto& effect : effect_commands_) {
+    const auto colour = pal[effect.colour & 15];
+    const auto& rect = effect.rect;
+    if (effect.kind == Effect::Kind::Dot && effect.shape != DotShape::Square)
+      DrawDot(r, rect, colour, effect.shape, effect.softness);
+    else {
+      SDL_SetRenderDrawColor(r, colour.r, colour.g, colour.b, 255);
+      if (effect.kind == Effect::Kind::Line)
+        SDL_RenderLine(r, rect.x, rect.y, effect.end.x, effect.end.y);
+      else {
+        SDL_FRect pixels{std::floor(rect.x), std::floor(rect.y),
+                         std::ceil(rect.x + rect.w) - std::floor(rect.x),
+                         std::ceil(rect.y + rect.h) - std::floor(rect.y)};
+        SDL_RenderFillRect(r, &pixels);
+      }
+    }
+  }
+  SDL_SetRenderDrawBlendMode(r, previous_blend);
+  SDL_SetRenderClipRect(r, clipped ? &previous_clip : nullptr);
 }
 }  // namespace trip_native
