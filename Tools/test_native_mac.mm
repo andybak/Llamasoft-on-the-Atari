@@ -672,6 +672,56 @@ void CheckScopeModulation() {
   click(900, 246); // Reset target
   Check(!player.ScopeEdited(0, ScopeField::YPhase) && player.ScopeModulation(0, 2).wave == 3,
         "GUI resets only the selected target");
+  player.SetScopeValue(0, ScopeField::Colour, 15);
+  player.SetScopeValue(0, ScopeField::XSweep, 0);
+  player.SetScopeValue(0, ScopeField::YSweep, 0);
+  player.SetScopeValue(0, ScopeField::XAmplitude, 80);
+  player.SetScopeValue(0, ScopeField::YAmplitude, 80);
+  player.SetScopeValue(0, ScopeField::XCentre, 0);
+  player.SetScopeValue(0, ScopeField::YCentre, 0);
+  player.SetScopeValue(0, ScopeField::XWave, 1);
+  player.SetScopeValue(0, ScopeField::YWave, 1);
+  player.FollowScopeParameter(0, 2);
+  player.UseScopeModulationWave(0, 2, 3);
+  auto x_clock = player.ScopeModulation(0, 2);
+  x_clock.speed = 1;
+  x_clock.amplitude = 128;
+  x_clock.phase_offset = 0;
+  player.SetScopeModulation(0, 2, x_clock);
+  for (int tick = 0; tick < 17; ++tick) frame();
+  player.UseScopeModulationWave(0, 3, 3);
+  auto y_clock = player.ScopeModulation(0, 3);
+  y_clock.speed = 1;
+  y_clock.amplitude = 128;
+  y_clock.phase_offset = 90;
+  player.SetScopeModulation(0, 3, y_clock);
+  Check(x_clock.shared_clock && y_clock.shared_clock, "GUI-created modulation defaults to a shared trace clock");
+  int quadrants = 0;
+  for (int tick = 0; tick < 256; ++tick) {
+    frame();
+    const int xp = player.ScopeValue(0, ScopeField::XPhase);
+    const int yp = player.ScopeValue(0, ScopeField::YPhase);
+    Check(((yp - xp) & 255) == 64, "staggered oscillator setup keeps exact quadrature for a full revolution");
+    const int x = (player.ScopeWave(1)[xp] * 80) >> 7;
+    const int y = (player.ScopeWave(1)[yp] * 80) >> 7;
+    Check(std::abs(x * x + y * y - 80 * 80) < 400, "beam follows a circular path within integer raster precision");
+    Check(player.canvas.Peek(160 + x, 100 + y) == 15, "circle beam is actually rendered at its calculated position");
+    quadrants |= 1 << ((x >= 0 ? 1 : 0) | (y >= 0 ? 2 : 0));
+  }
+  Check(quadrants == 15, "circle beam visits all four quadrants");
+  player.SetScopeValue(0, ScopeField::Enabled, 0);
+  const int paused_phase = player.ScopeModulation(0, 2).phase;
+  for (int tick = 0; tick < 5; ++tick) frame();
+  Check(player.ScopeModulation(0, 2).phase == paused_phase, "shared clock pauses with its trace");
+  player.SetScopeValue(0, ScopeField::Enabled, 1);
+  frame();
+  Check(((player.ScopeValue(0, ScopeField::YPhase) - player.ScopeValue(0, ScopeField::XPhase)) & 255) == 64,
+        "resuming a trace preserves its shared phase relationship");
+  click(850, 282); // Independent for Y phase
+  Check(!player.ScopeModulation(0, 3).shared_clock && player.ScopeModulation(0, 2).shared_clock,
+        "GUI can release one target from the shared clock");
+  click(680, 282); // Shared clock
+  Check(player.ScopeModulation(0, 3).shared_clock, "GUI can relink a target to the shared clock");
   player.Stop();
   Check(!player.ScopeEdited(0, ScopeField::XPhase), "stopping releases live oscillators");
 }

@@ -622,6 +622,8 @@ void KmlPlayer::SetScopeModulation(int trace, int parameter, ScopeOscillator osc
   oscillator.wave = std::clamp(oscillator.wave, -1, 8);
   oscillator.speed = std::clamp(oscillator.speed, -128, 127);
   oscillator.phase_offset = std::clamp(oscillator.phase_offset, 0, 359);
+  if (oscillator.shared_clock && oscillator.wave > 0)
+    oscillator.phase = (int(t.modulation_tick) * oscillator.speed * (parameter == 9 ? 32 : 1)) & 255;
   oscillator.sampled = SampleOsc(oscillator);
   t.modulation_edits[parameter] = oscillator;
   t.edits[int(scope_parameters[parameter])].reset();
@@ -629,10 +631,12 @@ void KmlPlayer::SetScopeModulation(int trace, int parameter, ScopeOscillator osc
 void KmlPlayer::UseScopeModulationWave(int trace, int parameter, int wave) {
   auto& t = traces_[trace];
   auto oscillator = t.modulation_edits[parameter].value_or(t.osc[parameter]);
+  const bool shared = t.modulation_edits[parameter] ? oscillator.shared_clock : true;
   if (oscillator.wave < 1) {
     constexpr int amounts[] = {127, 127, 128, 128, 128, 128, 128, 128, 15, 7};
     oscillator = {1, 0, 1, amounts[parameter]};
   }
+  oscillator.shared_clock = shared;
   if (wave > 0) oscillator.wave = wave;
   SetScopeModulation(trace, parameter, oscillator);
   SetScopeValue(trace, ScopeField::Enabled, 1);
@@ -1056,8 +1060,13 @@ void KmlPlayer::Effects() {
       // The ST scans 32 points per frame. Sweep is spacing within that scan,
       // and phase is its starting position, independent of the previous frame.
       for (auto& o : t.osc) o.sampled = SampleOsc(o);
-      for (auto& edit : t.modulation_edits)
-        if (edit) edit->sampled = SampleOsc(*edit);
+      for (int i = 0; i < int(t.modulation_edits.size()); ++i) {
+        if (auto& edit = t.modulation_edits[i]; edit) {
+          if (edit->shared_clock && edit->wave > 0)
+            edit->phase = (int(t.modulation_tick) * edit->speed * (i == 9 ? 32 : 1)) & 255;
+          edit->sampled = SampleOsc(*edit);
+        }
+      }
       auto x_amplitude = ScopeModulation(index, 4), y_amplitude = ScopeModulation(index, 5);
       auto& colour_osc = t.modulation_edits[9] ? *t.modulation_edits[9] : t.osc[9];
       std::array<Trace::Point, 32> frame;
@@ -1088,6 +1097,7 @@ void KmlPlayer::Effects() {
       }
       if (t.modulation_edits[9] && t.osc[9].wave > 0)
         t.osc[9].phase = (t.osc[9].phase + 32 * t.osc[9].speed) & 255;
+      t.modulation_tick = (t.modulation_tick + 1) & 255;
       t.frames.push_back(frame);
       const int trail = std::max(1, ScopeValue(index, ScopeField::Trail) & 31);
       while (t.frames.size() > size_t(trail)) t.frames.pop_front();

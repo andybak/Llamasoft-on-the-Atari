@@ -876,12 +876,20 @@ void Controls::ScopeModulationPanel(const SDL_FPoint* press) {
       scripts.SetScopeValue(scope_trace_, field.field, *value);
     return;
   }
+  for (int shared = 0; shared <= 1; ++shared)
+    if (LiveButton(press, {x + (shared ? 0 : 158), 270, 154, 24},
+                   shared ? "Shared clock" : "Independent", oscillator.shared_clock == bool(shared))) {
+      oscillator.shared_clock = bool(shared);
+      scripts.SetScopeModulation(scope_trace_, scope_parameter_, oscillator);
+      return;
+    }
+  const float step = std::clamp((height_ - dock - 326.f) / 2, 20.f, 38.f);
   const int limit = std::max(std::abs(field.low), std::abs(field.high));
   const char* names[] = {"Speed", "Amount", "Phase deg"};
   const int low[] = {-128, -limit, 0}, high[] = {127, limit, 359};
   int* values[] = {&oscillator.speed, &oscillator.amplitude, &oscillator.phase_offset};
   for (int i = 0; i < 3; ++i)
-    if (auto value = LiveSlider(press, x, 274 + 38.f * i, names[i], low[i], high[i], *values[i], true,
+    if (auto value = LiveSlider(press, x, 300 + step * i, names[i], low[i], high[i], *values[i], true,
                                 Drag::ScopeModSlider, scope_mod_slider_, i)) {
       *values[i] = *value;
       scripts.SetScopeModulation(scope_trace_, scope_parameter_, oscillator);

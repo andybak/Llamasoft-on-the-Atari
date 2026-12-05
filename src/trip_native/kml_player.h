@@ -16,6 +16,7 @@ struct ScopeOscillator {
   int wave = -1, phase = 0, speed = 0, amplitude = 0;
   int sampled = 0;
   int phase_offset = 0; // Fixed degrees, independent of the moving readhead.
+  bool shared_clock = false; // Original KML oscillators retain independent readheads.
   int SampleIndex() const { return (phase + (phase_offset * 256 + 180) / 360) & 255; }
 };
 enum class ScopeField { Enabled, Laser, XWave, YWave, XSweep, YSweep, XPhase, YPhase, Trail, Colour, XAmplitude, YAmplitude, XCentre, YCentre, Count };
@@ -193,6 +194,7 @@ class KmlPlayer final : public KmlHost {
   int SampleOsc(const Osc& oscillator) const;
   struct Trace {
     int on = 0, laser = 0, xwave = 1, ywave = 1;
+    unsigned modulation_tick = 0; // Pauses with this trace, wraps at the waveform period.
     std::array<Osc, 10> osc{};
     std::array<std::optional<Osc>, 10> modulation_edits{};
     std::array<std::optional<int>, int(ScopeField::Count)> edits{};
