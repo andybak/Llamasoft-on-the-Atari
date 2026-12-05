@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include <map>
 
 namespace trip_native {
 enum class DotShape { Square, Circle, SoftCircle };
@@ -44,35 +45,48 @@ inline void DrawDot(SDL_Renderer* renderer, SDL_FRect rect, SDL_Color colour, Do
   SDL_BlendMode previous;
   SDL_GetRenderDrawBlendMode(renderer, &previous);
   SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-  // A radial mesh keeps large soft marks to one renderer call per stamp.
-  constexpr int segments = 48;
-  const bool feathered = shape == DotShape::SoftCircle && softness > 0;
-  const float feather = std::clamp(softness, 0.f, 100.f) / 100;
-  const int rings = feathered ? 13 : 1;
-  std::vector<SDL_Vertex> vertices;
-  std::vector<int> indices;
-  vertices.reserve(1 + rings * segments);
-  indices.reserve(segments * (3 + (rings - 1) * 6));
-  const float cx = rect.x + rect.w / 2, cy = rect.y + rect.h / 2;
-  vertices.push_back({{cx, cy}, {colour.r / 255.f, colour.g / 255.f, colour.b / 255.f, 1}, {0, 0}});
-  for (int ring = 1; ring <= rings; ++ring) {
-    float radius = feathered ? 1 - feather + feather * float(ring - 1) / (rings - 1) : 1;
-    float alpha = shape == DotShape::SoftCircle ? DotOpacity(radius, softness) : 1.f;
-    for (int i = 0; i < segments; ++i) {
-      float angle = float(i) * 6.28318530718f / segments;
-      vertices.push_back({{cx + std::cos(angle) * radius * rect.w / 2,
-                           cy + std::sin(angle) * radius * rect.h / 2},
-                          {colour.r / 255.f, colour.g / 255.f, colour.b / 255.f, alpha}, {0, 0}});
-      int current = 1 + (ring - 1) * segments + i;
-      int next = 1 + (ring - 1) * segments + (i + 1) % segments;
-      if (ring == 1) indices.insert(indices.end(), {0, current, next});
-      else {
-        int inner = current - segments, inner_next = next - segments;
-        indices.insert(indices.end(), {inner, current, next, inner, next, inner_next});
+  // Cache unit geometry by shape and softness. Stamp size and colour only transform vertices.
+  struct Mesh {
+    std::vector<SDL_Vertex> vertices;
+    std::vector<int> indices;
+  };
+  static thread_local std::map<std::pair<DotShape, float>, Mesh> meshes;
+  auto [entry, added] = meshes.try_emplace({shape, softness});
+  auto& mesh = entry->second;
+  if (added) {
+    constexpr int segments = 48;
+    const bool feathered = shape == DotShape::SoftCircle && softness > 0;
+    const float feather = std::clamp(softness, 0.f, 100.f) / 100;
+    const int rings = feathered ? 13 : 1;
+    mesh.vertices.reserve(1 + rings * segments);
+    mesh.indices.reserve(segments * (3 + (rings - 1) * 6));
+    mesh.vertices.push_back({{0, 0}, {1, 1, 1, 1}, {0, 0}});
+    for (int ring = 1; ring <= rings; ++ring) {
+      float radius = feathered ? 1 - feather + feather * float(ring - 1) / (rings - 1) : 1;
+      float alpha = shape == DotShape::SoftCircle ? DotOpacity(radius, softness) : 1.f;
+      for (int i = 0; i < segments; ++i) {
+        float angle = float(i) * 6.28318530718f / segments;
+        mesh.vertices.push_back({{std::cos(angle) * radius, std::sin(angle) * radius},
+                                 {1, 1, 1, alpha}, {0, 0}});
+        int current = 1 + (ring - 1) * segments + i;
+        int next = 1 + (ring - 1) * segments + (i + 1) % segments;
+        if (ring == 1) mesh.indices.insert(mesh.indices.end(), {0, current, next});
+        else {
+          int inner = current - segments, inner_next = next - segments;
+          mesh.indices.insert(mesh.indices.end(), {inner, current, next, inner, next, inner_next});
+        }
       }
     }
   }
-  SDL_RenderGeometry(renderer, nullptr, vertices.data(), int(vertices.size()), indices.data(), int(indices.size()));
+  static thread_local std::vector<SDL_Vertex> vertices;
+  vertices.resize(mesh.vertices.size());
+  const float cx = rect.x + rect.w / 2, cy = rect.y + rect.h / 2;
+  for (size_t i = 0; i < vertices.size(); ++i) {
+    const auto& unit = mesh.vertices[i];
+    vertices[i] = {{cx + unit.position.x * rect.w / 2, cy + unit.position.y * rect.h / 2},
+                   {colour.r / 255.f, colour.g / 255.f, colour.b / 255.f, unit.color.a}, {0, 0}};
+  }
+  SDL_RenderGeometry(renderer, nullptr, vertices.data(), int(vertices.size()), mesh.indices.data(), int(mesh.indices.size()));
   SDL_SetRenderDrawBlendMode(renderer, previous);
 }
 }  // namespace trip_native
