@@ -237,6 +237,34 @@ void CheckOscillatorSymmetry() {
         "a script-emitted pattern keeps its own symmetry alongside the live brush");
 }
 
+void CheckDemoClockDefaults() {
+  Controls ui(nullptr);
+  auto& player = ui.scripts;
+  auto dir = std::filesystem::temp_directory_path() / NSUUID.UUID.UUIDString.UTF8String;
+  std::filesystem::create_directory(dir);
+  std::vector<uint8_t> kml;
+  std::string error;
+  Check(KmlBank{}.Encode(kml, error) && WriteBankFile(dir / "scene.kml", kml), "create script fixture");
+  Check(player.OpenWaveforms(), "open wave bank");
+  for (int i = 1; i <= 8; ++i) {
+    player.SetClockMultiplier(i, 1);
+    player.SetClockMode(i, 2);
+  }
+  player.OscRoute(1) = {2, 0, 1};
+  Check(player.SaveWaveFile(dir / "demo.wav") && player.LoadFile(dir / "scene.kml"), "load demo wave defaults");
+  Check(player.Clock(1).gated && player.OpenWaveforms() && player.Clock(1).mode == 0 &&
+            !player.Clock(1).gated && player.Clock(2).gated, "live editor loops only unused demo clocks");
+  player.OscRoute(0) = {1, 0, 0};
+  Patterns patterns;
+  for (int i = 0; i < 300; ++i) player.Tick(ui, patterns, i * .02, 160, 100, 0);
+  Check(player.Clock(1).index == 44 && player.machine.system[0] > 160, "new route loops without a trigger");
+  player.SetClockMode(1, 2);
+  Check(player.OpenWaveforms() && player.Clock(1).gated, "manual one-shot survives reopening the editor");
+  Check(player.LoadWaveFile(dir / "demo.wav") && player.OpenWaveforms() && player.Clock(1).gated,
+        "explicit wave banks keep their saved modes");
+  std::filesystem::remove_all(dir);
+}
+
 void CheckWaveMultiplier() {
   Controls ui(nullptr);
   auto& player = ui.scripts;
@@ -333,6 +361,7 @@ void CheckMidi() {
 int main() {
   @autoreleasepool {
     CheckWaveRouting();
+    CheckDemoClockDefaults();
     CheckOscillatorSymmetry();
     CheckWaveMultiplier();
     Check(SDL_Init(SDL_INIT_VIDEO), SDL_GetError());

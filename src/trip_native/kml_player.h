@@ -55,7 +55,7 @@ class KmlPlayer final : public KmlHost {
   bool LoadFile(const std::filesystem::path& path);
   bool LoadExample(int index);
   bool OpenScope();
-  bool OpenWaveforms() { return !name.empty() || LoadEmptyBank(); }
+  bool OpenWaveforms();
   bool LoadWaveFile(const std::filesystem::path& path);
   bool SaveWaveFile(const std::filesystem::path& path) const;
   bool OpenStarfield();
@@ -133,6 +133,7 @@ class KmlPlayer final : public KmlHost {
   void Oscillators(int x, int y);
   int EvaluateRoute(int destination, int x, int y) const;
   std::array<WaveClock, 8> clocks_{};
+  bool pending_demo_clock_defaults_ = false;
   std::array<Route, 16> routes_{};
   using WaveImage = std::array<uint8_t, 2400>;
   WaveImage wave_image_{};

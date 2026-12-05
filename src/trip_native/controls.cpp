@@ -930,7 +930,7 @@ void Controls::WavePanel(const SDL_FPoint* press) {
     constexpr const char* modes[] = {"Loop", "Bounce", "One-shot"};
     for (int i = 0; i < 3; ++i)
       if (button(i * 79.f, 175, 75, modes[i], i == std::min(2, c.mode))) scripts.SetClockMode(wave_slot_, i);
-    if (button(237, 175, 75, "Trigger")) scripts.TriggerClock(wave_slot_);
+    if (button(237, 175, 75, c.mode >= 2 ? "Trigger" : "Restart")) scripts.TriggerClock(wave_slot_);
     slider(Period, 208, c.period);
     slider(Multiplier, 236, c.multiplier);
     slider(Phase, 264, c.phase);
@@ -969,10 +969,11 @@ void Controls::WavePanel(const SDL_FPoint* press) {
   if (button(214, 341, 98, "Reverse", route.scale < 0))
     route.scale = std::min(32767, -route.SignedScale());
   const auto& clock = scripts.Clock(route.wave + 1);
-  if (button(214, 313, 98, "Trigger wave")) scripts.TriggerClock(route.wave + 1);
+  if (button(214, 313, 98, clock.mode >= 2 ? "Trigger" : "Restart")) scripts.TriggerClock(route.wave + 1);
   char output[64];
-  std::snprintf(output, sizeof(output), "Output %d%s", scripts.RouteOutput(destination),
-                clock.gated ? "   /   Waiting for gate" : "");
+  const char* state = clock.gated ? "Waiting for trigger" : clock.mode == 0 ? "Looping" :
+                      clock.mode == 1 ? "Bouncing" : "One-shot";
+  std::snprintf(output, sizeof(output), "%s    Output %d", state, scripts.RouteOutput(destination));
   label(0, 318, output);
 }
 

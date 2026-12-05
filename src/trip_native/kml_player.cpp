@@ -197,6 +197,8 @@ bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const st
   locked_ = false;
   if (ValidWaveBank(wav)) {
     ReadWaves(wav);
+    pending_demo_clock_defaults_ = wav.size() == atari_wave_bytes &&
+                                   (media_.waves.empty() || Lower(media_.waves) == "demo.wav");
   } else {
     WaveImage empty{};
     for (int i = 0; i < 8; ++i) {
@@ -362,7 +364,22 @@ bool KmlPlayer::OpenScope() {
   return true;
 }
 
+bool KmlPlayer::OpenWaveforms() {
+  if (name.empty()) return LoadEmptyBank();
+  if (pending_demo_clock_defaults_) {
+    // The bundled demo bank leaves unused FX oscillators waiting for a KML gate.
+    for (int i = 0; i < int(clocks_.size()); ++i) {
+      bool routed = std::any_of(routes_.begin(), routes_.end(),
+                                [i](const Route& route) { return route.base && route.wave == i; });
+      if (!routed && clocks_[i].mode >= 2) SetClockMode(i + 1, 0);
+    }
+    pending_demo_clock_defaults_ = false;
+  }
+  return true;
+}
+
 void KmlPlayer::ReadWaves(std::span<const uint8_t> image) {
+  pending_demo_clock_defaults_ = false;
   std::copy_n(image.begin(), wave_image_.size(), wave_image_.begin());
   routed_.fill(0x2323);
   int muted = image.size() >= muted_wave_bytes ? Word(image, extended_wave_bytes) : 0;
