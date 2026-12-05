@@ -722,6 +722,37 @@ void CheckScopeModulation() {
         "GUI can release one target from the shared clock");
   click(680, 282); // Shared clock
   Check(player.ScopeModulation(0, 3).shared_clock, "GUI can relink a target to the shared clock");
+  player.UseScopeModulationWave(0, 9, 1);
+  auto colour = player.ScopeModulation(0, 9);
+  Check(!colour.colour_across_scan, "new live colour assignments use temporal sampling");
+  colour.speed = 1;
+  colour.amplitude = 7;
+  colour.phase_offset = 0;
+  for (bool shared : {false, true}) {
+    colour.shared_clock = shared;
+    player.SetScopeModulation(0, 9, colour);
+    int visited = 0;
+    for (int tick = 0; tick < 256; ++tick) {
+      frame();
+      const int xp = player.ScopeValue(0, ScopeField::XPhase);
+      const int yp = player.ScopeValue(0, ScopeField::YPhase);
+      const int x = 160 + ((player.ScopeWave(1)[xp] * 80) >> 7);
+      const int y = 100 + ((player.ScopeWave(1)[yp] * 80) >> 7);
+      const int value = player.ScopeValue(0, ScopeField::Colour);
+      Check(player.canvas.Peek(x, y) == value, "temporal colour renders the frame sample without 31 overwrites");
+      visited |= 1 << value;
+    }
+    Check(visited == 0x7ffe, "temporal sine colour visits all fourteen default colour indices");
+  }
+  click(800, 144); // Parameter overview
+  click(840, 316); // Colour
+  click(850, 282); // Across scan
+  Check(player.ScopeModulation(0, 9).colour_across_scan, "GUI exposes original per-point colour sampling");
+  frame();
+  click(850, 282); // Over time
+  Check(!player.ScopeModulation(0, 9).colour_across_scan, "GUI restores per-frame colour sampling");
+  player.FollowScopeParameter(0, 9);
+  Check(player.ScopeModulation(0, 9).colour_across_scan, "reset colour preserves native KML scan timing");
   player.Stop();
   Check(!player.ScopeEdited(0, ScopeField::XPhase), "stopping releases live oscillators");
 }

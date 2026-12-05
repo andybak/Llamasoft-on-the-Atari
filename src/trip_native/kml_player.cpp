@@ -623,7 +623,7 @@ void KmlPlayer::SetScopeModulation(int trace, int parameter, ScopeOscillator osc
   oscillator.speed = std::clamp(oscillator.speed, -128, 127);
   oscillator.phase_offset = std::clamp(oscillator.phase_offset, 0, 359);
   if (oscillator.shared_clock && oscillator.wave > 0)
-    oscillator.phase = (int(t.modulation_tick) * oscillator.speed * (parameter == 9 ? 32 : 1)) & 255;
+    oscillator.phase = (int(t.modulation_tick) * oscillator.speed * (parameter == 9 && oscillator.colour_across_scan ? 32 : 1)) & 255;
   oscillator.sampled = SampleOsc(oscillator);
   t.modulation_edits[parameter] = oscillator;
   t.edits[int(scope_parameters[parameter])].reset();
@@ -637,6 +637,7 @@ void KmlPlayer::UseScopeModulationWave(int trace, int parameter, int wave) {
     oscillator = {1, 0, 1, amounts[parameter]};
   }
   oscillator.shared_clock = shared;
+  if (parameter == 9 && !t.modulation_edits[parameter]) oscillator.colour_across_scan = false;
   if (wave > 0) oscillator.wave = wave;
   SetScopeModulation(trace, parameter, oscillator);
   SetScopeValue(trace, ScopeField::Enabled, 1);
@@ -1063,7 +1064,7 @@ void KmlPlayer::Effects() {
       for (int i = 0; i < int(t.modulation_edits.size()); ++i) {
         if (auto& edit = t.modulation_edits[i]; edit) {
           if (edit->shared_clock && edit->wave > 0)
-            edit->phase = (int(t.modulation_tick) * edit->speed * (i == 9 ? 32 : 1)) & 255;
+            edit->phase = (int(t.modulation_tick) * edit->speed * (i == 9 && edit->colour_across_scan ? 32 : 1)) & 255;
           edit->sampled = SampleOsc(*edit);
         }
       }
@@ -1086,9 +1087,12 @@ void KmlPlayer::Effects() {
         y_phase += ScopeValue(index, ScopeField::YSweep);
         if (x_amplitude.wave > 0) x_amplitude.phase = (x_amplitude.phase + x_amplitude.speed) & 255;
         if (y_amplitude.wave > 0) y_amplitude.phase = (y_amplitude.phase + y_amplitude.speed) & 255;
-        // Colour runs across the scan. Amplitude scans restart one sample later next frame.
-        if (colour_osc.wave > 0) colour_osc.phase = (colour_osc.phase + colour_osc.speed) & 255;
+        // Original colour runs across the scan. Temporal colour holds one value for the frame.
+        if (colour_osc.wave > 0 && colour_osc.colour_across_scan)
+          colour_osc.phase = (colour_osc.phase + colour_osc.speed) & 255;
       }
+      if (colour_osc.wave > 0 && !colour_osc.colour_across_scan)
+        colour_osc.phase = (colour_osc.phase + colour_osc.speed) & 255;
       for (int i = 0; i < 9; ++i) {
         auto& o = t.osc[i];
         if (o.wave > 0) o.phase = (o.phase + o.speed) & 255;

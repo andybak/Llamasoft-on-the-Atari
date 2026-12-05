@@ -876,13 +876,28 @@ void Controls::ScopeModulationPanel(const SDL_FPoint* press) {
       scripts.SetScopeValue(scope_trace_, field.field, *value);
     return;
   }
-  for (int shared = 0; shared <= 1; ++shared)
-    if (LiveButton(press, {x + (shared ? 0 : 158), 270, 154, 24},
-                   shared ? "Shared clock" : "Independent", oscillator.shared_clock == bool(shared))) {
-      oscillator.shared_clock = bool(shared);
+  if (scope_parameter_ == 9) {
+    if (LiveButton(press, {x, 270, 154, 24},
+                   oscillator.shared_clock ? "Clock: shared" : "Clock: own", oscillator.shared_clock)) {
+      oscillator.shared_clock = !oscillator.shared_clock;
       scripts.SetScopeModulation(scope_trace_, scope_parameter_, oscillator);
       return;
     }
+    if (LiveButton(press, {x + 158, 270, 154, 24},
+                   oscillator.colour_across_scan ? "Across scan" : "Over time", true)) {
+      oscillator.colour_across_scan = !oscillator.colour_across_scan;
+      scripts.SetScopeModulation(scope_trace_, scope_parameter_, oscillator);
+      return;
+    }
+  } else {
+    for (int shared = 0; shared <= 1; ++shared)
+      if (LiveButton(press, {x + (shared ? 0 : 158), 270, 154, 24},
+                     shared ? "Shared clock" : "Independent", oscillator.shared_clock == bool(shared))) {
+        oscillator.shared_clock = bool(shared);
+        scripts.SetScopeModulation(scope_trace_, scope_parameter_, oscillator);
+        return;
+      }
+  }
   const float step = std::clamp((height_ - dock - 326.f) / 2, 20.f, 38.f);
   const int limit = std::max(std::abs(field.low), std::abs(field.high));
   const char* names[] = {"Speed", "Amount", "Phase deg"};

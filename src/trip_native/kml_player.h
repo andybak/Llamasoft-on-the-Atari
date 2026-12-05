@@ -17,6 +17,7 @@ struct ScopeOscillator {
   int sampled = 0;
   int phase_offset = 0; // Fixed degrees, independent of the moving readhead.
   bool shared_clock = false; // Original KML oscillators retain independent readheads.
+  bool colour_across_scan = true; // Original colour advances at each of the 32 points.
   int SampleIndex() const { return (phase + (phase_offset * 256 + 180) / 360) & 255; }
 };
 enum class ScopeField { Enabled, Laser, XWave, YWave, XSweep, YSweep, XPhase, YPhase, Trail, Colour, XAmplitude, YAmplitude, XCentre, YCentre, Count };
