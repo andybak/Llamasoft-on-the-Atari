@@ -292,6 +292,86 @@ void CheckWaveMultiplier() {
   Check(player.Clock(2).multiplier == 10 && player.Clock(2).phase == 0, "independent wave clocks");
 }
 
+void CheckDotShapes() {
+  KmlCanvas canvas;
+  canvas.Resize(20, 20);
+  PaletteColours palette{};
+  palette[0] = {10, 20, 30, 255};
+  palette[1] = {210, 40, 50, 255};
+  palette[2] = {20, 200, 240, 255};
+  std::array<SDL_Color, 400> pixels;
+  auto render = [&] { canvas.WritePixels(pixels.data(), 20 * sizeof(SDL_Color), palette); };
+  canvas.EffectDot({4, 4, 12, 12}, 1, DotShape::Square);
+  render();
+  Check(pixels[4 * 20 + 4].r == 210, "square stamp includes its corners");
+  canvas.BeginEffects();
+  canvas.EffectDot({4, 4, 12, 12}, 1, DotShape::Circle);
+  render();
+  Check(pixels[4 * 20 + 4].r == 10 && pixels[9 * 20 + 9].r == 210,
+        "circle stamp excludes corners and fills its centre");
+  canvas.BeginEffects();
+  canvas.EffectDot({4, 4, 12, 12}, 1, DotShape::SoftCircle);
+  render();
+  Check(pixels[9 * 20 + 9].r > pixels[9 * 20 + 5].r && pixels[9 * 20 + 5].r > 10 &&
+            pixels[4 * 20 + 4].r == 10,
+        "soft circle fades in opacity toward its edge");
+  auto red = pixels[9 * 20 + 9].r;
+  canvas.EffectDot({4, 4, 12, 12}, 2, DotShape::SoftCircle);
+  render();
+  Check(pixels[9 * 20 + 9].r < red && pixels[9 * 20 + 9].b > 200,
+        "overlapping soft stamps blend their selected colours");
+  palette[2] = {200, 200, 20, 255};
+  render();
+  Check(pixels[9 * 20 + 9].b < 50, "soft dots follow live palette changes");
+  canvas.EffectRect(9, 9, 1, 1, 1);
+  render();
+  Check(pixels[9 * 20 + 9].r == 210 && pixels[9 * 20 + 9].b == 50,
+        "opaque drawing replaces earlier soft coverage");
+  canvas.BeginEffects();
+  render();
+  Check(pixels[9 * 20 + 9].r == 10, "clearing effects removes soft coverage");
+
+  Controls ui(nullptr), loaded(nullptr);
+  ui.Resize(960, 600);
+  Gesture gesture;
+  Patterns ui_patterns;
+  auto click = [&](float x, float y) {
+    Check(ui.Press(x, y, ui_patterns, gesture, 0, nullptr), "dot shape panel control");
+    ui.EndEdit(ui_patterns);
+  };
+  click(595, 560); // Tools
+  click(815, 110); // Starfield
+  click(890, 99);  // Colour & trail
+  click(880, 420); // Soft circle
+  Check(ui.dot_shapes[5] == DotShape::SoftCircle && ui.dot_shapes[3] == DotShape::Square,
+        "GUI changes the chosen tool independently");
+  click(595, 560); // Tools
+  click(815, 66);  // Sillyscope
+  ui.scripts.SetScopeValue(0, ScopeField::Laser, 1);
+  click(900, 65);  // Switch to Dots
+  click(880, 445); // Soft circle for trace 1
+  Check(ui.dot_shapes[3] == DotShape::SoftCircle && ui.dot_shapes[4] == DotShape::Square,
+        "Sillyscope shape choice belongs to its selected trace");
+  Patterns patterns, restored;
+  PalettePhases phases{}, restored_phases{};
+  ui.dot_shapes = {DotShape::Circle, DotShape::SoftCircle, DotShape::Square,
+                   DotShape::SoftCircle, DotShape::Circle, DotShape::SoftCircle};
+  auto path = std::filesystem::temp_directory_path() /
+              ("trip-dot-shapes-" + std::to_string(SDL_GetPerformanceCounter()) + ".tripatch");
+  Check(SavePatch(path, ui, patterns, phases), "save independent dot shapes");
+  Check(LoadPatch(path, loaded, restored, restored_phases) && loaded.dot_shapes == ui.dot_shapes,
+        "patch restores all six independent shape choices");
+  std::ifstream file(path);
+  std::string contents((std::istreambuf_iterator<char>(file)), {});
+  file.close();
+  contents.replace(0, std::string("Trip-A-Tron 11").size(), "Trip-A-Tron 10");
+  contents.resize(contents.find_last_of('\n', contents.size() - 2) + 1);
+  { std::ofstream old(path); old << contents; }
+  Check(LoadPatch(path, loaded, restored, restored_phases) &&
+            loaded.dot_shapes == std::array<DotShape, 6>{}, "old patches retain square stamps");
+  std::filesystem::remove(path);
+}
+
 void CheckScopeScan() {
   using enum KmlOp;
   Controls ui(nullptr);
@@ -716,6 +796,7 @@ int main() {
     CheckDemoClockDefaults();
     CheckOscillatorSymmetry();
     CheckWaveMultiplier();
+    CheckDotShapes();
     CheckScopeScan();
     CheckScopeSymmetry();
     CheckStarfieldTrails();

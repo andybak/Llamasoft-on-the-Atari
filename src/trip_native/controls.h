@@ -21,6 +21,7 @@ struct InstrumentSettings {
   int symmetry_mask = kFourWay;
   int ActiveSymmetry() const { return mirror ? symmetry_mask : 1; }
   int delay_ticks = 4;
+  std::array<DotShape, 6> dot_shapes{}; // Decay, Expandor, Line, Scope 1, Scope 2, Stars.
   bool operator==(const InstrumentSettings&) const = default;
 };
 
@@ -189,6 +190,7 @@ class Controls : public InstrumentSettings {
   void PaintWave(float x, float y, bool first);
   void SetWaveSlider(int slider, int value);
   void OpenScope();
+  void DotShapeButtons(const SDL_FPoint* press, float x, float y, int tool);
   void ScopePanel(const SDL_FPoint* press);
   void OpenStarfield();
   void StarPanel(const SDL_FPoint* press);

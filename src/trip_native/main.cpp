@@ -14,7 +14,8 @@ using trip_native::Mark;
 using trip_native::Patterns;
 
 void DrawPatterns(SDL_Renderer* renderer, int width, int height, const std::vector<Mark>& marks,
-                  const trip_native::PaletteColours& shown, int symmetry_mask) {
+                  const trip_native::PaletteColours& shown, int symmetry_mask,
+                  const std::array<trip_native::DotShape, 6>& shapes) {
   const float unit = std::min(width / 320.0f, height / 200.0f);
   std::array<SDL_FRect, 8> copies;
   for (const Mark& mark : marks) {
@@ -22,7 +23,8 @@ void DrawPatterns(SDL_Renderer* renderer, int width, int height, const std::vect
     SDL_SetRenderDrawColor(renderer, colour.r, colour.g, colour.b, 255);
     auto rect = trip_native::MarkRect(mark, width, height, unit);
     int count = trip_native::SymmetryCopies(rect, width, height, symmetry_mask, copies);
-    if (count) SDL_RenderFillRects(renderer, copies.data(), count);
+    for (int i = 0; i < count; ++i)
+      trip_native::DrawDot(renderer, copies[i], colour, shapes[int(mark.effect)]);
   }
 }
 
@@ -250,7 +252,7 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
       scripts.DrawMarks(canvas_w, canvas_h, marks, controls.ActiveSymmetry());
       scripts.canvas.Present(renderer, shown);
     } else
-      DrawPatterns(renderer, canvas_w, canvas_h, marks, shown, controls.ActiveSymmetry());
+      DrawPatterns(renderer, canvas_w, canvas_h, marks, shown, controls.ActiveSymmetry(), controls.dot_shapes);
     controls.CompositeVideo(canvas_w, canvas_h, now);
     SDL_SetRenderScale(renderer, sx, sy);
     if (!scripts.name.empty() && scripts.CursorVisible() && SDL_GetMouseFocus() == window &&

@@ -821,7 +821,9 @@ void KmlPlayer::DrawMarks(int w, int h, const std::vector<Mark>& marks, int brus
                                         [](int value) { return value != route_off; });
   for (const auto& m : marks) {
     int mask = m.source == StrokeSource::Brush ? brush_symmetry : 1;
-    auto paint = [&](SDL_FRect rect) { canvas.SymmetricEffectRect(rect, m.colour, mask); };
+    auto paint = [&](SDL_FRect rect) {
+      canvas.EffectDot(rect, m.colour, ui_ ? ui_->dot_shapes[int(m.effect)] : DotShape::Square, mask);
+    };
     if (m.source == StrokeSource::Brush && !transformed) {
       paint(MarkRect(m, w, h, unit));
       continue;
@@ -1063,8 +1065,9 @@ void KmlPlayer::DrawEffects(int w, int h, int star_symmetry) {
               }
           } else
             Transform(pt.x, pt.y, [&](SDL_Point p) {
-              canvas.EffectRect(p.x * w / 320.f, p.y * h / 200.f,
-                                std::max(1.f, w / 320.f), std::max(1.f, h / 200.f), point.colour);
+              canvas.EffectDot({p.x * w / 320.f, p.y * h / 200.f,
+                                std::max(1.f, w / 320.f), std::max(1.f, h / 200.f)}, point.colour,
+                               ui_ ? ui_->dot_shapes[3 + index] : DotShape::Square);
             });
           first = false;
         }
@@ -1078,8 +1081,9 @@ void KmlPlayer::DrawEffects(int w, int h, int star_symmetry) {
     int height = star_edits_[int(StarParam::Height)].value_or(star.height);
     for (auto pt : star.trail)
       Transform(pt.x, pt.y, [&](SDL_Point p) {
-        canvas.SymmetricEffectRect({p.x * w / 320.f, p.y * h / 200.f, std::max(1.f, width * w / 320.f),
-                                    std::max(1.f, height * h / 200.f)}, star.colour, extra_star_copies);
+        canvas.EffectDot({p.x * w / 320.f, p.y * h / 200.f, std::max(1.f, width * w / 320.f),
+                          std::max(1.f, height * h / 200.f)}, star.colour,
+                         ui_ ? ui_->dot_shapes[5] : DotShape::Square, extra_star_copies);
       });
   }
   if (cursors_[1][0] && cursors_[1][1]) {

@@ -1,0 +1,69 @@
+#pragma once
+#include <SDL3/SDL.h>
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+namespace trip_native {
+enum class DotShape { Square, Circle, SoftCircle };
+
+// Sizes remain bounding-box dimensions, including for elliptical marks.
+template <class Paint>
+void RasterDot(SDL_FRect rect, DotShape shape, int width, int height, Paint paint) {
+  if (rect.w <= 0 || rect.h <= 0) return;
+  int left = std::max(0, int(std::floor(rect.x)));
+  int top = std::max(0, int(std::floor(rect.y)));
+  int right = std::min(width, int(std::ceil(rect.x + rect.w)));
+  int bottom = std::min(height, int(std::ceil(rect.y + rect.h)));
+  for (int y = top; y < bottom; ++y)
+    for (int x = left; x < right; ++x) {
+      float dx = (x + .5f - rect.x) * 2 / rect.w - 1;
+      float dy = (y + .5f - rect.y) * 2 / rect.h - 1;
+      float radius = std::sqrt(dx * dx + dy * dy);
+      float coverage = shape == DotShape::Square ? 1.f
+                       : shape == DotShape::Circle
+                           ? std::clamp((1 - radius) * std::min(rect.w, rect.h) / 2 + .5f, 0.f, 1.f)
+                           : std::pow(std::max(0.f, 1 - radius * radius), 2.f);
+      if (coverage > 0) paint(x, y, coverage);
+    }
+}
+
+inline void DrawDot(SDL_Renderer* renderer, SDL_FRect rect, SDL_Color colour, DotShape shape) {
+  if (shape == DotShape::Square) {
+    SDL_SetRenderDrawColor(renderer, colour.r, colour.g, colour.b, 255);
+    SDL_RenderFillRect(renderer, &rect);
+    return;
+  }
+  SDL_BlendMode previous;
+  SDL_GetRenderDrawBlendMode(renderer, &previous);
+  SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+  // A radial mesh keeps large soft marks to one renderer call per stamp.
+  constexpr int segments = 48;
+  const int rings = shape == DotShape::SoftCircle ? 12 : 1;
+  std::vector<SDL_Vertex> vertices;
+  std::vector<int> indices;
+  vertices.reserve(1 + rings * segments);
+  indices.reserve(segments * (3 + (rings - 1) * 6));
+  const float cx = rect.x + rect.w / 2, cy = rect.y + rect.h / 2;
+  vertices.push_back({{cx, cy}, {colour.r / 255.f, colour.g / 255.f, colour.b / 255.f, 1}, {0, 0}});
+  for (int ring = 1; ring <= rings; ++ring) {
+    float radius = float(ring) / rings;
+    float alpha = shape == DotShape::SoftCircle ? std::pow(1 - radius * radius, 2.f) : 1.f;
+    for (int i = 0; i < segments; ++i) {
+      float angle = float(i) * 6.28318530718f / segments;
+      vertices.push_back({{cx + std::cos(angle) * radius * rect.w / 2,
+                           cy + std::sin(angle) * radius * rect.h / 2},
+                          {colour.r / 255.f, colour.g / 255.f, colour.b / 255.f, alpha}, {0, 0}});
+      int current = 1 + (ring - 1) * segments + i;
+      int next = 1 + (ring - 1) * segments + (i + 1) % segments;
+      if (ring == 1) indices.insert(indices.end(), {0, current, next});
+      else {
+        int inner = current - segments, inner_next = next - segments;
+        indices.insert(indices.end(), {inner, current, next, inner, next, inner_next});
+      }
+    }
+  }
+  SDL_RenderGeometry(renderer, nullptr, vertices.data(), int(vertices.size()), indices.data(), int(indices.size()));
+  SDL_SetRenderDrawBlendMode(renderer, previous);
+}
+}  // namespace trip_native

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dot_stamp.h"
 #include <array>
 #include <memory>
 #include <optional>
@@ -47,6 +48,7 @@ struct Mark {
   float dx, dy, width, height;
   int colour;
   StrokeSource source = StrokeSource::Brush;
+  Effect effect = Effect::Decay;
 };
 
 constexpr int kMaxPatternRadius = 128;

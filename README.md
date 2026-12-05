@@ -248,6 +248,10 @@ Expandor motion interpolated between steps. The native player runs KML on eight 
 3. Click a card’s **View KML** to see that program’s source. **View KML** opens the editor with that key selected, and **Edit bank** opens the last triggered program. Select any of the 128 programs, edit its commands, and click **Apply and run**. Use **Key**, **Runs program** and **Channel** to change a binding. **Save bank as...** writes an Atari-format `.KML` file. Opening the editor with no bank loaded starts a blank bank.
 4. For MIDI-driven scripts, select the MIDI input and output in the editor. The Mac version lists CoreMIDI sources and destinations, including virtual ports. `SYNTH` and `POLY` read notes and pitch bend. `SEND` and `LINK` exchange cursor positions between native players using a SysEx packet.
 
+#### Dot shapes
+
+Choose **Square**, **Circle**, or **Soft circle** in each tool’s panel. Pattern editors place the selector below size or lifetime controls. Sillyscope shows it for the selected trace in **Dots** mode, and Starfield places it on **Colour & trail**. Each tool and each Sillyscope trace keeps its own choice. Soft circles fade to transparency at their edges and blend over the background. Existing width and height controls set the stamp bounds. Unequal dimensions produce ellipses. Shape choices are saved in native patches.
+
 #### Live Sillyscope
 
 1. In **Scripts & Examples**, choose **DEMO2**, play **Cross-swept laser** (key **1**), then click **Sillyscope**. To start a fresh trace with no bank loaded, open **Tools → Sillyscope**.

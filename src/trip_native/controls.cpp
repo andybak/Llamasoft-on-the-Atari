@@ -187,7 +187,7 @@ bool Controls::PanelHasUndo() const {
          panel_ != Panel::Video && panel_ != Panel::Waves;
 }
 SDL_FRect Controls::Grid() const {
-  const float size = std::clamp(height_ - dock - 268, 100.f, side - 40);
+  const float size = std::clamp(height_ - dock - 300, 82.f, side - 40);
   return {width_ - side / 2 - size / 2, 80, size, size};
 }
 float Controls::SliderY() const { return Grid().y + Grid().h + 78; }
@@ -638,6 +638,14 @@ std::optional<int> Controls::LiveSlider(const SDL_FPoint* press, float x, float 
   return std::nullopt;
 }
 
+void Controls::DotShapeButtons(const SDL_FPoint* press, float x, float y, int tool) {
+  const float width = (PanelWidth() - 40) / 3;
+  const char* names[] = {"Square", "Circle", width < 90 ? "Soft" : "Soft circle"};
+  for (int i = 0; i < 3; ++i)
+    if (LiveButton(press, {x + width * i, y, width - 4, 25}, names[i], dot_shapes[tool] == DotShape(i)))
+      dot_shapes[tool] = DotShape(i);
+}
+
 void Controls::ScopePanel(const SDL_FPoint* press) {
   const float x = width_ - PanelWidth() + 16;
   auto hit = [&](SDL_FRect box) { return press && Inside(press->x, press->y, box); };
@@ -689,7 +697,7 @@ void Controls::ScopePanel(const SDL_FPoint* press) {
     }
   }
 
-  const float step = std::clamp((height_ - dock - 232.f) / 5, 26.f, 40.f);
+  const float step = std::clamp((height_ - dock - 270.f) / 5, 20.f, 40.f);
   for (int i = 0; i < int(std::size(scope_sliders)); ++i) {
     const auto& slider = scope_sliders[i];
     const float y = 164 + i * step;
@@ -721,6 +729,7 @@ void Controls::ScopePanel(const SDL_FPoint* press) {
     edited |= scripts.ScopeEdited(trace, ScopeField(field));
   if (LiveButton(press, {x, y + 34, 95, 25}, "Follow KML", false, edited)) scripts.FollowScope(trace);
   if (!press) Text(x + 104, y + 38, edited ? "Live edits on this trace" : "Following KML", 12, muted);
+  if (!lines) DotShapeButtons(press, x, y + 68, 3 + trace);
 }
 
 void Controls::OpenWaves(WavePage page) {
@@ -1284,6 +1293,7 @@ void Controls::StarPanel(const SDL_FPoint* press) {
   bool edited = scripts.HasStarEdits();
   if (LiveButton(press, {x, bottom, 95, 25}, "Follow KML", false, edited)) scripts.FollowStarfield();
   if (!press) Text(x + 103, bottom + 4, edited ? "Live starfield edits" : "Following KML", 12, muted);
+  if (appearance) DotShapeButtons(press, x, bottom + 34, 5);
 }
 
 void Controls::DrawLevelThumbnail(const Patterns& patterns, int level, SDL_FRect bounds) {
@@ -1342,6 +1352,7 @@ void Controls::DrawLinePanel(const LinePattern& line) {
     const float fraction = float(values[i] - line_minimum[i]) / (line_maximum[i] - line_minimum[i]);
     DrawStepSlider(x, track, fraction);
   }
+  DotShapeButtons(nullptr, x, 347, int(Effect::Line));
 }
 
 void Controls::AdjustLineSlider(float x, int nudge, LinePattern& line) {
@@ -2002,6 +2013,7 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
   float knob = x + (side - 40) * (delay_ticks - 1) / 11;
   Fill({x, sy, knob - x, 3}, accent);
   Dot(renderer_, knob, sy + 1, 6, accent);
+  DotShapeButtons(nullptr, x, sy + 106, int(effect));
   const int mark = decay ? SelectedDecayMark(patterns) : -1;
   if (decay && mark < 0) {
     Text(x, sy + 14, "Select a mark to edit its colour and size", 12, muted);
@@ -2034,8 +2046,6 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
     Fill({x, sy + 89, side - 40, 3}, edge);
     Dot(renderer_, x + (side - 40) * (patterns.expandor_lifetime - 1) / (Patterns::kMaxExpandorLifetime - 1),
         sy + 90, 6, accent);
-    if (point_count && sy + 128 < height_ - dock)
-      Text(x, sy + 106, "Drag a start square or arrowhead", 13, muted);
   }
 }
 
@@ -2298,7 +2308,14 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
     return true;
   }
   if (effect == Effect::Line) {
+    SDL_FPoint press{x, y};
+    DotShapeButtons(&press, left + 20, 347, int(effect));
     PressLinePanel(x, y, patterns);
+    return true;
+  }
+  if (Inside(x, y, {left + 20, SliderY() + 106, side - 40, 25})) {
+    SDL_FPoint press{x, y};
+    DotShapeButtons(&press, left + 20, SliderY() + 106, int(effect));
     return true;
   }
   auto g = Grid();

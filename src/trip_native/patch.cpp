@@ -197,7 +197,7 @@ bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& pattern
   std::ofstream out{fs::path(temporary)};
 #endif
   out.imbue(std::locale::classic());
-  out << std::setprecision(std::numeric_limits<double>::max_digits10) << "Trip-A-Tron 10\n"
+  out << std::setprecision(std::numeric_limits<double>::max_digits10) << "Trip-A-Tron 11\n"
       << static_cast<int>(ui.effect) << ' ' << ui.mirror << ' ' << ui.delay_ticks << '\n'
       << ui.cycle << '\n';
   for (std::size_t i = 0; i < ui.palette.ranges.size(); ++i) {
@@ -214,6 +214,8 @@ bool SavePatch(const fs::path& path, const Controls& ui, const Patterns& pattern
   WriteBank(out, static_cast<const DecayBank&>(patterns));
   WriteBank(out, static_cast<const ExpandorBank&>(patterns));
   WriteBank(out, static_cast<const LineBank&>(patterns));
+  for (auto shape : ui.dot_shapes) out << int(shape) << ' ';
+  out << '\n';
 #ifdef __APPLE__
   return out && WriteMacFile(path, out.str());
 #else
@@ -242,7 +244,7 @@ bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, PalettePh
   PalettePhases new_phases{};
   PaletteSettings palette;
   if (!(file >> magic >> version >> effect >> mirror >> delay) || magic != "Trip-A-Tron" || version < 1 ||
-      version > 10 || effect < 0 || effect > (version < 4 ? 1 : 2) || delay < 1 || delay > 12)
+      version > 11 || effect < 0 || effect > (version < 4 ? 1 : 2) || delay < 1 || delay > 12)
     return false;
   if (version >= 5 && !(file >> cycle)) return false;
   const std::size_t range_count = version >= 5 ? palette.ranges.size() : 1;
@@ -279,6 +281,13 @@ bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, PalettePh
                        !ReadBank(file, static_cast<ExpandorBank&>(loaded), version) ||
                        !ReadBank(file, static_cast<LineBank&>(loaded), version)))
     return false;
+  std::array<DotShape, 6> shapes{};
+  if (version >= 11)
+    for (auto& shape : shapes) {
+      int value;
+      if (!(file >> value) || value < 0 || value > 2) return false;
+      shape = DotShape(value);
+    }
   file >> std::ws;
   if (!file.eof() || file.bad()) return false;
   patterns = std::move(loaded);
@@ -287,6 +296,7 @@ bool LoadPatch(const fs::path& path, Controls& ui, Patterns& patterns, PalettePh
   ui.effect = static_cast<Effect>(effect);
   ui.mirror = mirror;
   ui.symmetry_mask = symmetry_mask;
+  ui.dot_shapes = shapes;
   ui.delay_ticks = delay;
   ui.cycle = cycle;
 

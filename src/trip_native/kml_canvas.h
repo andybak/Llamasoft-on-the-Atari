@@ -1,5 +1,6 @@
 #pragma once
 #include "kml.h"
+#include "dot_stamp.h"
 #include "palette.h"
 #include <map>
 #include <memory>
@@ -19,6 +20,7 @@ class KmlCanvas {
   void BeginEffects();
   void EffectRect(float x, float y, float w, float h, int colour);
   void SymmetricEffectRect(SDL_FRect rect, int colour, int mask);
+  void EffectDot(SDL_FRect rect, int colour, DotShape shape, int mask = 1);
   void EffectLine(float x, float y, float u, float v, int colour);
   void Snapshot(int destination, bool merge);
   void Slice(const KmlArgs& v);
@@ -35,11 +37,15 @@ class KmlCanvas {
   using Tile = std::array<uint8_t, 4096>;
   using Page = std::map<int, std::shared_ptr<Tile>>;
   std::map<int, Page> pages_;
+  using Blend = std::array<float, 17>; // Palette weights and uncovered background.
+  std::map<std::pair<int, int>, Blend> soft_pixels_;
+  SDL_Color BlendColour(const Blend& blend, SDL_Color background, const PaletteColours& palette) const;
   Page effects_;  // Zero is transparent. Stored palette indices are biased by one.
   void Flatten(Page& page) const;
   int width_ = 0, height_ = 0, logical_ = -1, display_ = -1, picture_ = -1;
   bool foreground_ = false, dirty_ = true;
   PaletteColours previous_{};
+  mutable PaletteColours rendered_palette_{};
   std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture_{nullptr, SDL_DestroyTexture};
   static int Key(int x, int y) { return (y >> 6) * 65536 + (x >> 6); }
   static int Index(int x, int y) { return (y & 63) * 64 + (x & 63); }
