@@ -219,7 +219,7 @@ std::future<KmlThumbnail> KmlPlayer::Preview(const KmlBinding& binding, std::sto
       patterns.Sample(time, marks, w, h);
       player.canvas.BeginEffects();
       player.DrawEffects(w, h);
-      player.DrawMarks(w, h, marks);
+      player.DrawMarks(w, h, marks, 1);
       if (!scope && t % 12 != 0) continue;
       player.canvas.WritePixels(pixels.data(), w * sizeof(SDL_Color), palette);
       if (scope) {

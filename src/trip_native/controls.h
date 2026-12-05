@@ -19,6 +19,7 @@ struct InstrumentSettings {
   Effect effect = Effect::Expandor;
   bool mirror = true, cycle = true;
   int symmetry_mask = kFourWay;
+  int BrushSymmetry() const { return mirror ? symmetry_mask : 1; }
   int delay_ticks = 4;
   bool operator==(const InstrumentSettings&) const = default;
 };
@@ -161,11 +162,15 @@ class Controls : public InstrumentSettings {
   VideoSequencer video_;
   enum class WavePage { Draw, Clock, Routing };
   WavePage wave_page_ = WavePage::Draw;
-  bool choosing_destination_ = false;
-  int wave_slot_ = 1, route_destination_ = 0, wave_slider_ = 0;
+  enum class RoutePicker { Closed, Destination, Add };
+  RoutePicker route_picker_ = RoutePicker::Closed;
+  int wave_slot_ = 1, wave_slider_ = 0;
+  std::array<int, 8> last_wave_destination_{};
   SDL_Point last_sample_{};
   void OpenWaves(WavePage page);
   void WavePanel(const SDL_FPoint* press);
+  int WaveDestination() const;
+  bool PickWaveDestination(const SDL_FPoint* press, float x, int current);
   void DrawWaveGraph(SDL_FRect box, int wave, bool playhead);
   SDL_FRect WaveDrawBox() const;
   void PaintWave(float x, float y, bool first);

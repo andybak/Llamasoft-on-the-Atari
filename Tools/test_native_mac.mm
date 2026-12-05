@@ -1,8 +1,10 @@
 #import <AppKit/AppKit.h>
 #include <CoreMIDI/CoreMIDI.h>
 #include "../src/trip_native/kml_player.h"
+#include "../src/trip_native/controls.h"
 #include "../src/trip_native/atari_patterns.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -73,6 +75,195 @@ void CheckEditor(SDL_Window* owner) {
   Check(player->machine.bank.Source(17) == saved && player->machine.Active(0), "cancel keeps running bank");
 }
 
+void CheckWaveRouting() {
+  Controls ui(nullptr);
+  Patterns patterns;
+  Gesture gesture;
+  ui.Resize(960, 600);
+  auto click = [&](float x, float y) {
+    Check(ui.Press(x, y, patterns, gesture, 0, nullptr), "routing panel click");
+    ui.EndEdit(patterns);
+  };
+  auto wave = [&](int slot) { click(693 + (slot - 1) * 33, 94); };
+  auto destination = [&](int i) { click(650 + (i % 2) * 158, 158 + (i / 2) * 31); };
+  auto choose = [&] { click(765, 125); };
+  auto& player = ui.scripts;
+  click(595, 560);  // Tools
+  click(815, 199);  // Oscillator FX
+  for (int i = 1; i <= 8; ++i) {
+    const auto& c = player.Clock(i);
+    const auto& samples = player.ScopeWave(i);
+    Check(c.mode == 0 && !c.gated && c.multiplier == 10 && c.period == 1 && c.phase == 0 &&
+              c.start == 0 && c.end == 255, "fresh wave clock defaults");
+    for (int j = 0; j < 256; ++j)
+      Check(samples[j] == int(127 * std::sin(j * 2 * std::acos(-1.) / 256)), "all eight waves start as sines");
+  }
+  for (int i = 0; i < 16; ++i)
+    Check(!player.OscRoute(i).base && player.OscRoute(i).scale == 26 && !player.OscRoute(i).muted,
+          "fresh destinations start at ten percent");
+  wave(1);
+  choose();
+  destination(0);  // KML cursor X
+  auto& x = player.OscRoute(0);
+  auto swing = [&] {
+    int low = 0, high = 0;
+    for (int t = 0; t < 256; ++t) {
+      player.Tick(ui, patterns, t * .02, 160, 100, 0);
+      int delta = player.machine.system[0] - 160;
+      low = std::min(low, delta);
+      high = std::max(high, delta);
+      auto point = player.ModulatedPointer(.502f, .501f);
+      Check(point && std::abs(point->x - (.502f + delta / 320.f)) < .000001f && point->y == .501f,
+            "mouse-relative brush displacement");
+    }
+    return std::pair{low, high};
+  };
+  Check(swing() == std::pair{-13, 12}, "default sine modulates the mouse at ten percent");
+  x.scale = 0;
+  Check(swing() == std::pair{-127, 127}, "original Atari zero scale plays at full amplitude");
+  click(743, 285);  // Left edge, 0%
+  Check(x.muted && x.base == 1 && swing() == std::pair{0, 0}, "minimum holds the mouse across the cycle");
+  auto bank = std::filesystem::temp_directory_path() / NSUUID.UUID.UUIDString.UTF8String;
+  player.SetClockMultiplier(2, 4);
+  Check(player.SaveWaveFile(bank), "save muted route");
+  x.muted = false;
+  Check(player.LoadWaveFile(bank) && x.muted && x.base == 1 && player.Clock(2).multiplier == 4 &&
+            swing() == std::pair{0, 0}, "zero amplitude and clock multiplier survive reload");
+  click(900, 285);  // One + step, 1%
+  Check(!x.muted && swing() == std::pair{-1, 1}, "first amplitude step moves one Atari pixel each way");
+  click(632 + 111 + 142 * .125f, 285);  // 25%, Atari scale 64
+  click(890, 353);  // Reverse
+  Check(x.scale == -64, "reversing polarity keeps the amplitude");
+  click(890, 353);
+  wave(2);
+  choose();
+  destination(0);  // Occupied by Wave 1. The picker stays open.
+  destination(1);  // KML cursor Y
+  auto& y = player.OscRoute(1);
+  Check(x.wave == 0 && x.base == 1 && x.scale == 64 && y.wave == 1 && y.base == 2,
+        "independent cursor destinations");
+  click(770, 59);  // Clock, still on Wave 2
+  click(632 + 111 + 142 * 7.f / 31, 247);
+  Check(player.Clock(1).multiplier == 10 && player.Clock(2).multiplier == 8, "clock edits stay on selected wave");
+  click(632 + 111 + 142 * 90.f / 359, 275);  // Phase (deg), quarter cycle on Wave 2
+  Check(player.Clock(1).phase == 0 && player.Clock(2).phase == 90 && player.Clock(2).value == 127,
+        "quarter-cycle edit takes effect on the selected sine");
+  player.Tick(ui, patterns, 0, 160, 100, 0);
+  Check(player.Clock(2).SampleIndex() == 72 && player.machine.system[1] == 112, "phase drives the Y cursor");
+  player.SetClockPhase(8, 270);
+  x.muted = true;
+  Check(player.SaveWaveFile(bank) && player.LoadWaveFile(bank) && x.muted && x.scale == 64 &&
+            player.Clock(2).phase == 90 && player.Clock(2).value == 127 && player.Clock(2).multiplier == 8 &&
+            player.Clock(8).phase == 270 && player.Clock(8).value == -127, "saved phases, clocks and routes");
+  std::filesystem::remove(bank);
+  x.muted = false;
+  click(877, 59);  // FX routing
+  wave(1);
+  click(913, 124);  // Add route
+  destination(8);   // Drawing X offset
+  Check(player.OscRoute(8).wave == 0 && player.OscRoute(8).base == 4 && x.base == 1, "one wave drives two routes");
+  wave(2);
+  wave(1);
+  choose();
+  destination(9);  // Move the last selected route to Drawing Y offset
+  Check(!player.OscRoute(8).base && player.OscRoute(9).wave == 0 && player.OscRoute(9).base == 4 &&
+            x.base == 1 && y.wave == 1 && y.base == 2, "moving a route preserves other assignments");
+  choose();
+  destination(0);    // Edit the other existing route on Wave 1
+  click(698, 158);   // Off
+  wave(2);
+  choose();
+  destination(0);
+  Check(x.wave == 1 && x.base == 2 && !y.base && player.OscRoute(9).base == 4,
+        "released destination can be reassigned");
+}
+
+void CheckOscillatorSymmetry() {
+  Controls ui(nullptr);
+  Patterns patterns;
+  Gesture gesture;
+  ui.Resize(960, 600);
+  ui.effect = Effect::Decay;
+  patterns.decay = {{0, 0, 0, 4, 2, 15}};
+  auto& player = ui.scripts;
+  auto click = [&](float x, float y) {
+    Check(ui.Press(x, y, patterns, gesture, 0, nullptr), "oscillator and symmetry controls");
+    ui.EndEdit(patterns);
+  };
+  std::vector<Mark> marks;
+  auto render = [&] {
+    patterns.Sample(0, marks);
+    player.canvas.BeginEffects();
+    player.DrawMarks(320, 200, marks, ui.BrushSymmetry());
+  };
+  auto lit = [&](int x, int y) { return player.canvas.Peek(x, y) == 15; };
+  patterns.Start(ui.effect, .25f, .2f, 0, 1);
+  click(595, 560);  // Tools
+  click(815, 199);  // Oscillator FX
+  player.canvas.Resize(320, 200);
+  render();
+  Check(lit(80, 40) && lit(240, 40) && lit(80, 160) && lit(240, 160),
+        "opening Oscillator FX keeps existing four-way strokes");
+
+  click(765, 125);  // Destination
+  click(650, 158);  // KML cursor X
+  player.SetClockPhase(1, 90);
+  patterns.Clear();
+  player.Stroke(patterns, ui.effect, .25f, .2f, 0, 1);
+  render();
+  Check(!lit(80, 40) && lit(92, 40) && lit(228, 40) && lit(92, 160) && lit(228, 160),
+        "all four copies follow the modulated stroke");
+  click(310, 575);  // Bypass the dock symmetry on the live stroke
+  render();
+  Check(lit(92, 40) && !lit(228, 40) && !lit(92, 160) && !lit(228, 160),
+        "bypassing symmetry keeps oscillator displacement");
+  click(310, 575);
+  ui.symmetry_mask = 1 << 4;
+  render();
+  Check(!lit(92, 40) && lit(100, 30) && lit(100, 33) && !lit(101, 32),
+        "a custom diagonal copy exchanges the mark dimensions");
+  ui.symmetry_mask = 0;
+  render();
+  Check(!lit(92, 40) && !lit(100, 32), "empty symmetry mask draws no brush copies");
+
+  ui.symmetry_mask = kFourWay;
+  player.Tick(ui, patterns, 0, 80, 40, 0);
+  KmlArgs enable{1}, sym{0, 3}, position{30, 70};
+  player.Command(KmlOp::FXENABLE, enable, 0);
+  player.Command(KmlOp::SYM, sym, 0);
+  player.Command(KmlOp::PATTERN, position, 0);
+  render();
+  Check(lit(30, 70) && lit(289, 70) && !lit(30, 130) && !lit(289, 130),
+        "a script-emitted pattern keeps its own symmetry alongside the live brush");
+}
+
+void CheckWaveMultiplier() {
+  Controls ui(nullptr);
+  auto& player = ui.scripts;
+  Patterns patterns;
+  Check(player.OpenWaveforms(), "open wave clocks");
+  for (int mode : {0, 1, 2}) {
+    player.SetClockMode(1, mode);
+    player.SetClockPeriod(1, 3);
+    player.SetClockRange(1, 10, 14);
+    player.SetClockMultiplier(1, 8);
+    player.SetClockPhase(1, 270);
+    if (mode == 2) Check(player.Clock(1).gated && player.Clock(1).value == 0, "phase edit keeps one-shot gated");
+    player.TriggerClock(1);
+    Check(player.Clock(1).value == player.ScopeWave(1)[202], "trigger applies phase at the range start");
+    for (int tick = 1; tick <= 8; ++tick) {
+      player.Tick(ui, patterns, tick * .02, 160, 100, 0);
+      const auto& c = player.Clock(1);
+      int steps = tick * 8 / 3;
+      bool finished = mode == 2 && steps >= 5;
+      int index = mode == 1 ? 14 - std::abs(4 - steps % 8) : 10 + steps % 5;
+      Check(c.index == (finished ? 10 : index) && c.gated == finished, "multiplied wave phase and gate");
+      Check(c.value == (finished ? 0 : player.ScopeWave(1)[index + 192]), "phase-shifted wave output");
+    }
+  }
+  Check(player.Clock(2).multiplier == 10 && player.Clock(2).phase == 0, "independent wave clocks");
+}
+
 void CheckMidi() {
   MIDIClientRef client{};
   MIDIEndpointRef src{}, dst{};
@@ -141,6 +332,9 @@ void CheckMidi() {
 }  // namespace
 int main() {
   @autoreleasepool {
+    CheckWaveRouting();
+    CheckOscillatorSymmetry();
+    CheckWaveMultiplier();
     Check(SDL_Init(SDL_INIT_VIDEO), SDL_GetError());
     auto window = SDL_CreateWindow("Trip-A-Tron test", 800, 600, SDL_WINDOW_HIDDEN);
     Check(window != nullptr, SDL_GetError());

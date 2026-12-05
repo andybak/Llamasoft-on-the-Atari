@@ -567,12 +567,14 @@ constexpr StarSlider star_sliders[] = {
     {StarParam::Spin, "Spin", -128, 127},          {StarParam::Trail, "Trail length", 0, 7},
     {StarParam::Width, "Star width", 1, 8},        {StarParam::Height, "Star height", 1, 8}};
 constexpr float live_track_x = 111, live_track_w = 142;
-enum WaveSlider { Period, RangeStart, RangeEnd, Constant, Shift, Scale };
+enum WaveSlider { Period, Multiplier, Phase, RangeStart, RangeEnd, Constant, Shift, Amplitude };
 constexpr struct {
   const char* label;
   int low, high;
-} wave_sliders[] = {{"Ticks / step", 1, 63}, {"Start", 0, 255},     {"End", 0, 255},
-                    {"Constant", -512, 511}, {"Shift bits", 0, 15}, {"Scale / 256", -512, 512}};
+} wave_sliders[] = {{"Ticks / step", 1, 63}, {"Multiplier", 1, KmlPlayer::WaveClock::max_multiplier},
+                    {"Phase (deg)", 0, KmlPlayer::WaveClock::max_phase},
+                    {"Start", 0, 255},       {"End", 0, 255},       {"Constant", -512, 511},
+                    {"Shift bits", 0, 15},   {"Amplitude %", 0, 200}};
 constexpr const char* destinations[] = {"KML cursor X",     "KML cursor Y",    "Cursor X offset",
                                         "Cursor Y offset",  "Second cursor X", "Second cursor Y",
                                         "Drawing X scale",  "Drawing Y scale", "Drawing X offset",
@@ -722,7 +724,7 @@ void Controls::OpenWaves(WavePage page) {
   }
   panel_ = Panel::Waves;
   wave_page_ = page;
-  choosing_destination_ = false;
+  route_picker_ = RoutePicker::Closed;
 }
 
 SDL_FRect Controls::WaveDrawBox() const {
@@ -738,9 +740,9 @@ void Controls::DrawWaveGraph(SDL_FRect box, int wave, bool playhead) {
   const auto& samples = scripts.ScopeWave(wave);
   for (int i = 1; i < 256; ++i) Line(px(i - 1), py(samples[i - 1]), px(i), py(samples[i]), accent);
   if (playhead) {
-    const auto& clock = scripts.Clock(wave);
-    Line(px(clock.index), box.y, px(clock.index), box.y + box.h - 1, muted);
-    Dot(renderer_, px(clock.index), py(samples[clock.index]), 3, points[2]);
+    int index = scripts.Clock(wave).SampleIndex();
+    Line(px(index), box.y, px(index), box.y + box.h - 1, muted);
+    Dot(renderer_, px(index), py(samples[index]), 3, points[2]);
   }
 }
 
@@ -762,27 +764,93 @@ void Controls::PaintWave(float x, float y, bool first) {
 
 void Controls::SetWaveSlider(int slider, int value) {
   const auto& c = scripts.Clock(wave_slot_);
-  auto& r = scripts.OscRoute(route_destination_);
   switch (slider) {
     case Period:
       scripts.SetClockPeriod(wave_slot_, value);
-      break;
+      return;
+    case Multiplier:
+      scripts.SetClockMultiplier(wave_slot_, value);
+      return;
+    case Phase:
+      scripts.SetClockPhase(wave_slot_, value);
+      return;
     case RangeStart:
       scripts.SetClockRange(wave_slot_, std::min(value, c.end), c.end);
-      break;
+      return;
     case RangeEnd:
       scripts.SetClockRange(wave_slot_, c.start, std::max(c.start, value));
-      break;
+      return;
+  }
+  int destination = WaveDestination();
+  if (destination < 0) return;
+  auto& r = scripts.OscRoute(destination);
+  switch (slider) {
     case Constant:
       r.constant = value;
       break;
     case Shift:
       r.logic = (r.logic & ~15) | value;
       break;
-    case Scale:
-      r.scale = value;
+    case Amplitude:
+      r.muted = value == 0;
+      if (value) {
+        int magnitude = (value * 256 + 50) / 100;
+        r.scale = r.scale < 0 ? -magnitude : magnitude;
+      }
       break;
   }
+}
+
+int Controls::WaveDestination() const {
+  auto connected = [&](int destination) {
+    const auto& route = scripts.OscRoute(destination);
+    return route.base && route.wave == wave_slot_ - 1;
+  };
+  int last = last_wave_destination_[wave_slot_ - 1];
+  if (connected(last)) return last;
+  for (int i = 0; i < std::size(destinations); ++i)
+    if (connected(i)) return i;
+  return -1;
+}
+
+bool Controls::PickWaveDestination(const SDL_FPoint* press, float x, int current) {
+  if (!press) Text(x, 117, "Destination", 13, muted);
+  if (LiveButton(press, {x + 82, 113, 151, 25}, current < 0 ? "Choose..." : destinations[current],
+                 route_picker_ == RoutePicker::Destination)) {
+    route_picker_ = route_picker_ == RoutePicker::Destination ? RoutePicker::Closed : RoutePicker::Destination;
+    return true;
+  }
+  if (LiveButton(press, {x + 237, 113, 75, 25}, "Add route", route_picker_ == RoutePicker::Add, current >= 0)) {
+    route_picker_ = route_picker_ == RoutePicker::Add ? RoutePicker::Closed : RoutePicker::Add;
+    return true;
+  }
+  if (route_picker_ == RoutePicker::Closed) return false;
+  for (int i = 0; i < std::size(destinations); ++i) {
+    auto& route = scripts.OscRoute(i);
+    char title[48];
+    if (route.base)
+      std::snprintf(title, sizeof(title), "%s  [W%d]", destinations[i], route.wave + 1);
+    else
+      std::snprintf(title, sizeof(title), "%s", destinations[i]);
+    bool available = !route.base || (route.wave == wave_slot_ - 1 && route_picker_ != RoutePicker::Add);
+    if (!LiveButton(press, {x + (i % 2) * 158.f, 147 + (i / 2) * 31.f, 154, 25}, title, i == current,
+                    available)) continue;
+    if (!route.base) {
+      if (current >= 0 && route_picker_ == RoutePicker::Destination) {
+        auto& previous = scripts.OscRoute(current);
+        route = previous;
+        previous.base = 0;
+      } else {
+        route.wave = wave_slot_ - 1;
+        // Absolute cursor positions start at the matching mouse axis. Offsets use a constant base.
+        route.base = i == 0 || i == 4 ? 1 : i == 1 || i == 5 ? 2 : 4;
+      }
+    }
+    last_wave_destination_[wave_slot_ - 1] = i;
+    route_picker_ = RoutePicker::Closed;
+    return true;
+  }
+  return true;
 }
 
 void Controls::WavePanel(const SDL_FPoint* press) {
@@ -813,50 +881,19 @@ void Controls::WavePanel(const SDL_FPoint* press) {
     }
     return;
   }
-  auto& route = scripts.OscRoute(route_destination_);
   constexpr const char* pages[] = {"Draw wave", "Clock", "FX routing"};
   for (int i = 0; i < 3; ++i)
     if (button(i * 105.f, 48, 101, pages[i], wave_page_ == WavePage(i))) {
-      if (wave_page_ == WavePage::Routing) wave_slot_ = route.wave + 1;
       wave_page_ = WavePage(i);
-      choosing_destination_ = false;
+      route_picker_ = RoutePicker::Closed;
       return;
     }
-  bool routing = wave_page_ == WavePage::Routing;
-  if (routing) {
-    label(0, 87, "Destination");
-    if (button(82, 81, 159, destinations[route_destination_], choosing_destination_)) {
-      choosing_destination_ = !choosing_destination_;
-      return;
-    }
-    constexpr int count = int(std::size(destinations));
-    if (button(246, 81, 29, "<")) {
-      choosing_destination_ = false;
-      route_destination_ = (route_destination_ + count - 1) % count;
-      return;
-    }
-    if (button(280, 81, 31, ">")) {
-      choosing_destination_ = false;
-      route_destination_ = (route_destination_ + 1) % count;
-      return;
-    }
-    if (choosing_destination_) {
-      for (int i = 0; i < count; ++i)
-        if (button((i % 2) * 158.f, 114 + (i / 2) * 31.f, 154, destinations[i], i == route_destination_)) {
-          route_destination_ = i;
-          choosing_destination_ = false;
-          return;
-        }
-      return;
-    }
-  }
-  const float row = routing ? 113 : 83;
-  label(0, row + 4, "Wave");
+  label(0, 87, "Wave");
   for (int i = 0; i < 8; ++i) {
     char number[]{char('1' + i), 0};
-    if (button(47 + i * 33.f, row, 29, number, i == (routing ? route.wave : wave_slot_ - 1))) {
+    if (button(47 + i * 33.f, 83, 29, number, i == wave_slot_ - 1)) {
       wave_slot_ = i + 1;
-      if (routing) route.wave = i;
+      route_picker_ = RoutePicker::Closed;
       return;
     }
   }
@@ -889,21 +926,31 @@ void Controls::WavePanel(const SDL_FPoint* press) {
   }
   if (wave_page_ == WavePage::Clock) {
     const auto& c = scripts.Clock(wave_slot_);
-    if (!press) DrawWaveGraph({x, 119, 312, 71}, wave_slot_, true);
+    if (!press) DrawWaveGraph({x, 119, 312, 48}, wave_slot_, true);
     constexpr const char* modes[] = {"Loop", "Bounce", "One-shot"};
     for (int i = 0; i < 3; ++i)
-      if (button(i * 79.f, 199, 75, modes[i], i == std::min(2, c.mode))) scripts.SetClockMode(wave_slot_, i);
-    if (button(237, 199, 75, "Trigger")) scripts.TriggerClock(wave_slot_);
-    slider(Period, 236, c.period);
-    slider(RangeStart, 266, c.start);
-    slider(RangeEnd, 296, c.end);
+      if (button(i * 79.f, 175, 75, modes[i], i == std::min(2, c.mode))) scripts.SetClockMode(wave_slot_, i);
+    if (button(237, 175, 75, "Trigger")) scripts.TriggerClock(wave_slot_);
+    slider(Period, 208, c.period);
+    slider(Multiplier, 236, c.multiplier);
+    slider(Phase, 264, c.phase);
+    slider(RangeStart, 292, c.start);
+    slider(RangeEnd, 320, c.end);
     char status[80];
-    std::snprintf(status, sizeof(status), "%s    Sample %d    Output %d",
-                  c.gated ? "Waiting for gate" : "Running", c.index, c.value);
-    label(0, 332, status);
+    if (c.mode < 2 && c.end > c.start) {
+      int steps = c.mode == 1 ? 2 * (c.end - c.start) : c.end - c.start + 1;
+      double hz = c.multiplier / (Gesture::tick * c.period * steps);
+      std::snprintf(status, sizeof(status), "%.2f Hz    Sample %d    Output %d", hz, c.SampleIndex(), c.value);
+    } else
+      std::snprintf(status, sizeof(status), "%s    Sample %d    Output %d",
+                    c.gated ? "Waiting for gate" : "Running", c.SampleIndex(), c.value);
+    label(0, 348, status);
     return;
   }
-  int base = !route.base ? 0 : (route.base & 1) ? 1 : (route.base & 2) ? 2 : 3;
+  const int destination = WaveDestination();
+  if (PickWaveDestination(press, x, destination) || destination < 0) return;
+  auto& route = scripts.OscRoute(destination);
+  int base = (route.base & 1) ? 1 : (route.base & 2) ? 2 : 3;
   constexpr const char* bases[] = {"Off", "Mouse X", "Mouse Y", "Constant"};
   label(0, 152, "Base");
   for (int i = 0; i < 4; ++i)
@@ -916,16 +963,16 @@ void Controls::WavePanel(const SDL_FPoint* press) {
     if (button(i * 79.f, 212, 75, operations[i], i == operation))
       route.logic = (route.logic & 15) | ((i == 3 ? 4 : i) << 8);
   if (operation == 1 || operation == 2) slider(Shift, 245, route.logic & 15);
-  slider(Scale, 274, route.scale);
-  label(0, 344, "Scale 0 or 256 uses the full wave amplitude");
+  int percent = (std::abs(route.SignedScale()) * 100 + 128) / 256;
+  slider(Amplitude, 274, route.muted ? 0 : std::max(1, percent));
+  label(0, 346, "0% holds the base position");
+  if (button(214, 341, 98, "Reverse", route.scale < 0))
+    route.scale = std::min(32767, -route.SignedScale());
   const auto& clock = scripts.Clock(route.wave + 1);
   if (button(214, 313, 98, "Trigger wave")) scripts.TriggerClock(route.wave + 1);
   char output[64];
-  if (!route.base)
-    std::snprintf(output, sizeof(output), "Route off");
-  else
-    std::snprintf(output, sizeof(output), "Output %d%s", scripts.RouteOutput(route_destination_),
-                  clock.gated ? "   /   Waiting for gate" : "");
+  std::snprintf(output, sizeof(output), "Output %d%s", scripts.RouteOutput(destination),
+                clock.gated ? "   /   Waiting for gate" : "");
   label(0, 318, output);
 }
 

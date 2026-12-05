@@ -7,6 +7,7 @@
 #include <fstream>
 #include <numbers>
 #include <cctype>
+#include <string_view>
 
 namespace trip_native {
 namespace {
@@ -15,12 +16,44 @@ constexpr int keyIndex[] = {
 #include "kml_keys.inc"
 };
 int Word(std::span<const uint8_t> b, size_t p) { return b[p] * 256 + b[p + 1]; }
+constexpr int route_off = 0x2323;
+int CursorCoordinate(int mouse, int position, int offset, int extent) {
+  int value = (position == route_off ? mouse : position) + (offset == route_off ? 0 : offset);
+  return (value % extent + extent) % extent;
+}
 void PutWord(std::span<uint8_t> image, int offset, int value) {
   image[offset] = uint8_t(uint16_t(value) >> 8);
   image[offset + 1] = uint8_t(value);
 }
+constexpr size_t atari_wave_bytes = 2400;
+constexpr std::string_view clock_tag = "TATCLK01";
+constexpr std::string_view muted_clock_tag = "TATCLK02";
+constexpr std::string_view phased_clock_tag = "TATCLK03";
+constexpr size_t extended_wave_bytes = atari_wave_bytes + clock_tag.size() + 8;
+constexpr size_t muted_wave_bytes = extended_wave_bytes + 2;  // One mute bit per destination.
+constexpr size_t phased_wave_bytes = muted_wave_bytes + 16;  // Eight big-endian phase angles in degrees.
+std::string_view ClockTag(std::streamoff size) {
+  switch (size) {
+    case extended_wave_bytes: return clock_tag;
+    case muted_wave_bytes: return muted_clock_tag;
+    case phased_wave_bytes: return phased_clock_tag;
+    default: return {};
+  }
+}
+bool WaveBankSize(std::streamoff size) {
+  return size == atari_wave_bytes || !ClockTag(size).empty();
+}
 bool ValidWaveBank(std::span<const uint8_t> image) {
-  if (image.size() != 2400) return false;
+  if (!WaveBankSize(image.size())) return false;
+  if (image.size() != atari_wave_bytes) {
+    auto tag = ClockTag(image.size());
+    if (!std::equal(tag.begin(), tag.end(), image.begin() + atari_wave_bytes)) return false;
+    for (uint8_t multiplier : image.subspan(atari_wave_bytes + tag.size(), 8))
+      if (!multiplier || multiplier > KmlPlayer::WaveClock::max_multiplier) return false;
+    if (image.size() == phased_wave_bytes)
+      for (int i = 0; i < 8; ++i)
+        if (Word(image, muted_wave_bytes + 2 * i) > KmlPlayer::WaveClock::max_phase) return false;
+  }
   std::array<bool, 8> used{};
   for (int i = 0; i < 8; ++i) {
     // The eight addresses select packed records of 256 samples and three clock words.
@@ -60,7 +93,7 @@ bool KmlPlayer::LoadFile(const std::filesystem::path& path) {
   auto dir = path.parent_path();
   auto config = ReadAtariAsset(dir, (Lower(title) == "demo1" ? "default" : Lower(title)) + ".ewe");
   if (!config.empty() && !media.ReadMacro(dir, config, machine.error)) return false;
-  return Load(bytes, title, dir, std::move(media), config);
+  return Load(bytes, title, dir, std::move(media), BankOrigin::File, config);
 }
 bool KmlPlayer::LoadMacro(const std::filesystem::path& dir, std::span<const uint8_t> bytes) {
   KmlMedia set;
@@ -76,7 +109,8 @@ bool KmlPlayer::LoadMacro(const std::filesystem::path& dir, std::span<const uint
   }
   auto title = std::filesystem::path(set.bank).stem().string();
   for (char& c : title) c = char(std::toupper(static_cast<unsigned char>(c)));
-  if (!Load(data, title.empty() ? (name.empty() ? "Untitled" : name) : title, dir, std::move(set), bytes, true))
+  if (!Load(data, title.empty() ? (name.empty() ? "Untitled" : name) : title, dir, std::move(set),
+            BankOrigin::Macro, bytes))
     return false;
   if (!machine.bank.programs[126].empty()) machine.Start(126);
   return true;
@@ -94,7 +128,7 @@ bool KmlPlayer::LoadExample(int index) {
   return Load(bytes, examples[index], directory, {});
 }
 bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const std::filesystem::path& dir,
-                     KmlMedia media, std::span<const uint8_t> macro, bool boot) {
+                     KmlMedia media, BankOrigin origin, std::span<const uint8_t> macro) {
   KmlBank bank;
   if (!bank.Decode(bytes, machine.error)) return false;
   std::optional<PatternDefinitions> defs;
@@ -106,7 +140,9 @@ bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const st
     }
   }
   auto pal = ReadAtariAsset(dir, media.palettes.empty() ? "demo.pal" : media.palettes);
-  auto wav = ReadAtariAsset(dir, media.waves.empty() ? "demo.wav" : media.waves);
+  std::vector<uint8_t> wav;
+  if (origin != BankOrigin::New)
+    wav = ReadAtariAsset(dir, media.waves.empty() ? "demo.wav" : media.waves);
   if (!media.palettes.empty() && pal.size() != 19488) {
     machine.error = "Invalid " + media.palettes;
     return false;
@@ -130,7 +166,7 @@ bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const st
   name = std::move(title);
   asset_dir_ = dir;
   macro_records_.assign(macro.begin(), macro.end());
-  boot_ = boot;
+  boot_ = origin == BankOrigin::Macro;
   last_program_ = 0;
   if (!preview_) RefreshBindings();
   for (int i = 0; i < 200; ++i)
@@ -171,7 +207,12 @@ bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const st
     }
     for (int i = 0; i < 16; ++i) PutWord(empty, 2288 + 2 * i, 0x2323);
     ReadWaves(empty);
-    for (int i = 0; i < 8; ++i) SetWaveShape(i + 1, name == "Untitled" ? Shape(i) : Shape::Sine);
+    if (origin == BankOrigin::New)
+      for (auto& route : routes_) route.scale = 26;  // 10% of unity (256).
+    for (int wave = 1; wave <= 8; ++wave) {
+      SetWaveShape(wave, Shape::Sine);
+      if (origin == BankOrigin::New) SetClockMultiplier(wave, 10);
+    }
   }
   fx_ = 0;
   sym_[0] = sym_[1] = 1;
@@ -262,8 +303,7 @@ void KmlPlayer::Stop() {
 }
 void KmlPlayer::ApplyEditor(KmlBank bank, int program, int input, int output, bool play) {
   if (name.empty()) {
-    std::vector<uint8_t> bytes;
-    if (!bank.Encode(bytes, machine.error) || !Load(bytes, "Untitled", directory, {})) return;
+    if (!LoadEmptyBank(bank)) return;
   } else {
     machine.Stop();
     machine.bank = std::move(bank);
@@ -275,9 +315,9 @@ void KmlPlayer::ApplyEditor(KmlBank bank, int program, int input, int output, bo
   if (play) machine.Start(program);
 }
 
-bool KmlPlayer::LoadEmptyBank() {
+bool KmlPlayer::LoadEmptyBank(const KmlBank& bank) {
   std::vector<uint8_t> bytes;
-  return KmlBank{}.Encode(bytes, machine.error) && Load(bytes, "Untitled", directory, {});
+  return bank.Encode(bytes, machine.error) && Load(bytes, "Untitled", directory, {}, BankOrigin::New);
 }
 bool KmlPlayer::OpenStarfield() {
   if (!name.empty()) return true;
@@ -323,12 +363,13 @@ bool KmlPlayer::OpenScope() {
 }
 
 void KmlPlayer::ReadWaves(std::span<const uint8_t> image) {
-  std::copy(image.begin(), image.end(), wave_image_.begin());
+  std::copy_n(image.begin(), wave_image_.size(), wave_image_.begin());
   routed_.fill(0x2323);
+  int muted = image.size() >= muted_wave_bytes ? Word(image, extended_wave_bytes) : 0;
   for (int i = 0; i < 16; ++i) {
     int p = 2128 + 2 * i;
     routes_[i] = {Word(image, p), int16_t(Word(image, p + 32)), Word(image, p + 64) & 7, Word(image, p + 96),
-                  int16_t(Word(image, p + 128))};
+                  int16_t(Word(image, p + 128)), bool(muted & (1 << i))};
   }
   clocks_ = {};
   for (int i = 0; i < 8; ++i) {
@@ -338,16 +379,19 @@ void KmlPlayer::ReadWaves(std::span<const uint8_t> image) {
     auto& c = clocks_[i];
     c.mode = (flags >> 6) & 3;
     c.period = c.count = std::max(1, flags & 63);
+    if (image.size() > atari_wave_bytes) c.multiplier = image[atari_wave_bytes + clock_tag.size() + i];
     c.start = c.index = image[p + 259];
     c.end = image[p + 261];
     c.gated = c.mode >= 2;
+    if (image.size() == phased_wave_bytes) SetClockPhase(i + 1, Word(image, muted_wave_bytes + 2 * i));
   }
 }
 
 bool KmlPlayer::LoadWaveFile(const std::filesystem::path& path) {
   std::ifstream in(path, std::ios::binary | std::ios::ate);
-  WaveImage image;
-  if (!in || in.tellg() != std::streamoff(image.size())) return false;
+  const std::streamoff size = in.tellg();
+  if (!WaveBankSize(size)) return false;
+  std::vector<uint8_t> image(static_cast<size_t>(size));
   in.seekg(0);
   if (!in.read(reinterpret_cast<char*>(image.data()), image.size()) || !ValidWaveBank(image) ||
       !OpenWaveforms())
@@ -369,8 +413,10 @@ bool KmlPlayer::SaveWaveFile(const std::filesystem::path& path) const {
     image[p + 259] = uint8_t(c.start);
     image[p + 261] = uint8_t(c.end);
   }
+  uint16_t muted = 0;
   for (int i = 0; i < 16; ++i) {
     const auto& r = routes_[i];
+    if (r.muted) muted |= 1 << i;
     int p = 2128 + 2 * i;
     PutWord(image, p, r.base);
     PutWord(image, p + 32, r.constant);
@@ -378,7 +424,23 @@ bool KmlPlayer::SaveWaveFile(const std::filesystem::path& path) const {
     PutWord(image, p + 96, r.logic);
     PutWord(image, p + 128, r.scale);
   }
-  return WriteBankFile(path, image);
+  bool phased = std::any_of(clocks_.begin(), clocks_.end(), [](const auto& c) { return c.phase != 0; });
+  if (!phased && !muted &&
+      std::all_of(clocks_.begin(), clocks_.end(), [](const auto& c) { return c.multiplier == 1; }))
+    return WriteBankFile(path, image);
+  std::vector<uint8_t> extended(image.begin(), image.end());
+  auto tag = phased ? phased_clock_tag : muted ? muted_clock_tag : clock_tag;
+  extended.insert(extended.end(), tag.begin(), tag.end());
+  for (const auto& c : clocks_) extended.push_back(uint8_t(c.multiplier));
+  if (muted || phased) {
+    extended.push_back(uint8_t(muted >> 8));
+    extended.push_back(uint8_t(muted));
+  }
+  if (phased) {
+    extended.resize(phased_wave_bytes);
+    for (int i = 0; i < 8; ++i) PutWord(extended, muted_wave_bytes + 2 * i, clocks_[i].phase);
+  }
+  return WriteBankFile(path, extended);
 }
 
 void KmlPlayer::SetWaveSample(int wave, int index, int value) {
@@ -386,7 +448,7 @@ void KmlPlayer::SetWaveSample(int wave, int index, int value) {
   auto sample = int8_t(std::clamp(value, -128, 127));
   waves_[slot][index & 255] = sample;
   auto& clock = clocks_[slot];
-  if (!clock.gated && clock.index == (index & 255)) clock.value = sample;
+  if (!clock.gated && clock.SampleIndex() == (index & 255)) clock.value = sample;
 }
 
 void KmlPlayer::SetWaveShape(int wave, Shape shape) {
@@ -428,7 +490,7 @@ void KmlPlayer::TriggerClock(int wave) {
   c.direction = 1;
   c.index = c.start;
   c.count = c.period;
-  c.value = ScopeWave(wave)[c.index];
+  c.value = ScopeWave(wave)[c.SampleIndex()];
   c.gated = false;
 }
 
@@ -448,12 +510,22 @@ void KmlPlayer::SetClockPeriod(int wave, int period) {
   c.count = std::min(c.count, c.period);
 }
 
+void KmlPlayer::SetClockMultiplier(int wave, int multiplier) {
+  clocks_[(wave - 1) & 7].multiplier = std::clamp(multiplier, 1, WaveClock::max_multiplier);
+}
+
+void KmlPlayer::SetClockPhase(int wave, int degrees) {
+  auto& c = clocks_[(wave - 1) & 7];
+  c.phase = std::clamp(degrees, 0, WaveClock::max_phase);
+  if (!c.gated) c.value = ScopeWave(wave)[c.SampleIndex()];
+}
+
 void KmlPlayer::SetClockRange(int wave, int start, int end) {
   auto& c = clocks_[(wave - 1) & 7];
   c.start = std::clamp(start, 0, 255);
   c.end = std::clamp(end, c.start, 255);
   c.index = std::clamp(c.index, c.start, c.end);
-  if (!c.gated) c.value = ScopeWave(wave)[c.index];
+  if (!c.gated) c.value = ScopeWave(wave)[c.SampleIndex()];
 }
 
 int KmlPlayer::SampleOsc(const Osc& o) const {
@@ -636,21 +708,56 @@ void KmlPlayer::Plot(int x, int y, int colour) {
   Transform(x, y, [&](SDL_Point p) { canvas.Draw(PLOT, {p.x, p.y, colour}); });
 }
 void KmlPlayer::Stroke(Patterns& patterns, Effect effect, float x, float y, double time, double delay) {
+  const auto point = ModulatedPointer(x, y).value_or(SDL_FPoint{x, y});
+  StartPattern(patterns, effect, point.x, point.y, time, delay, StrokeSource::Brush);
+}
+std::optional<SDL_FPoint> KmlPlayer::ModulatedPointer(float x, float y) const {
+  if (!(routes_[0].base || routes_[1].base || routes_[2].base || routes_[3].base)) return std::nullopt;
+  // Replay and interpolated strokes carry their own mouse coordinates between clock ticks.
+  int mx = std::clamp(int(x * 320), 0, 319), my = std::clamp(int(y * 200), 0, 199);
+  auto axis = [&](int i, float pointer, int mouse, int extent) {
+    int base = routes_[i].base;
+    if (!base && !routes_[i + 2].base) return pointer;
+    int target = CursorCoordinate(mouse, EvaluateRoute(i, mx, my), EvaluateRoute(i + 2, mx, my), extent);
+    // Keep the fractional mouse position when adding a displacement to its own axis.
+    if (!base || ((base & 1) ? i == 0 : (base & 2) && i == 1))
+      return pointer + float(target - mouse) / extent;
+    return float(target) / (extent - 1);
+  };
+  return SDL_FPoint{axis(0, x, mx, 320), axis(1, y, my, 200)};
+}
+void KmlPlayer::StartPattern(Patterns& patterns, Effect effect, float x, float y, double time, double delay,
+                             StrokeSource source) {
   Patterns::Visit(patterns, effect, [&](auto& bank) { bank.SelectSlot(machine.system[21] - 1); });
   float sx = secondary_point_.x / 319.f, sy = secondary_point_.y / 199.f;
   if (cursors_[0][0])
-    patterns.Start(effect, x, y, time, delay, cursors_[1][0] ? sx : .5f, cursors_[1][0] ? sy : .5f);
+    patterns.Start(effect, x, y, time, delay, cursors_[1][0] ? sx : .5f, cursors_[1][0] ? sy : .5f, source);
   if (cursors_[1][0] && (effect != Effect::Line || !cursors_[0][0]))
-    patterns.Start(effect, sx, sy, time, delay, x, y);
+    patterns.Start(effect, sx, sy, time, delay, x, y, source);
 }
-void KmlPlayer::DrawMarks(int w, int h, const std::vector<Mark>& marks) {
+void KmlPlayer::DrawMarks(int w, int h, const std::vector<Mark>& marks, int brush_symmetry) {
   float unit = std::min(w / 320.f, h / 200.f);
+  bool transformed = fx_ || std::any_of(routed_.begin() + 6, routed_.begin() + 10,
+                                        [](int value) { return value != route_off; });
+  std::array<SDL_FRect, 8> copies;
   for (const auto& m : marks) {
+    int mask = m.source == StrokeSource::Brush ? brush_symmetry : 1;
+    auto paint = [&](SDL_FRect rect) {
+      int count = SymmetryCopies(rect, w, h, mask, copies);
+      for (int i = 0; i < count; ++i) {
+        const auto& r = copies[i];
+        canvas.EffectRect(r.x, r.y, r.w, r.h, m.colour);
+      }
+    };
+    if (m.source == StrokeSource::Brush && !transformed) {
+      paint(MarkRect(m, w, h, unit));
+      continue;
+    }
     int x = int(std::round(319 * (m.centre_x + m.dx * unit / w))),
         y = int(std::round(199 * (m.centre_y + m.dy * unit / h)));
     Transform(x, y, [&](SDL_Point p) {
-      canvas.EffectRect(p.x * w / 320.f - m.width * unit / 2, p.y * h / 200.f - m.height * unit / 2,
-                        std::max(1.f, m.width * unit), std::max(1.f, m.height * unit), m.colour);
+      paint({p.x * w / 320.f - m.width * unit / 2, p.y * h / 200.f - m.height * unit / 2,
+             std::max(1.f, m.width * unit), std::max(1.f, m.height * unit)});
     });
   }
 }
@@ -662,47 +769,51 @@ PaletteColours KmlPlayer::Displayed(const PaletteColours& palette) const {
     if (channel_on_[i] && phase-- == 0) return colour_channels_[i];
   return palette;
 }
+int KmlPlayer::EvaluateRoute(int destination, int x, int y) const {
+  const auto& r = routes_[destination];
+  if (!r.base) return route_off;
+  int base = (r.base & 1) ? x : (r.base & 2) ? y : r.constant;
+  if (r.muted) return base;
+  int n = clocks_[r.wave].value, flags = r.logic >> 8, shift = r.logic & 15;
+  if (flags & 4)
+    n = -n;
+  else if (flags & 2)
+    n >>= shift;
+  else if (flags & 1)
+    n = (unsigned(n) << shift) & 255;
+  if (r.scale) n = ((n + 128) * r.scale >> 8) - (r.scale >> 1);
+  return base + n;
+}
 void KmlPlayer::Oscillators(int x, int y) {
   for (int i = 0; i < 8; ++i) {
     auto& c = clocks_[i];
-    if (c.gated || --c.count > 0) continue;
-    c.count = c.period;
-    if (c.mode == 1) {
-      if (c.index >= c.end)
-        c.direction = -1;
-      else if (c.index <= c.start)
-        c.direction = 1;
-      if (c.start <= c.end) c.index = std::clamp(c.index + c.direction, c.start, c.end);
-    } else if (c.index >= c.end) {
-      c.index = c.start;
-      if (c.mode >= 2) {
-        c.gated = true;
-        c.value = 0;
-        continue;
-      }
-    } else
-      ++c.index;
-    c.value = waves_[i][c.index];
-  }
-  for (int i = 0; i < 16; ++i) {
-    const auto& r = routes_[i];
-    if (!r.base) {
-      routed_[i] = 0x2323;
-      continue;
+    if (c.gated) continue;
+    c.count -= c.multiplier;
+    while (c.count <= 0) {
+      c.count += c.period;
+      if (c.mode == 1) {
+        if (c.index >= c.end)
+          c.direction = -1;
+        else if (c.index <= c.start)
+          c.direction = 1;
+        if (c.start <= c.end) c.index = std::clamp(c.index + c.direction, c.start, c.end);
+      } else if (c.index >= c.end) {
+        c.index = c.start;
+        if (c.mode >= 2) {
+          c.gated = true;
+          c.value = 0;
+          c.count = c.period;
+          break;
+        }
+      } else
+        ++c.index;
+      c.value = waves_[i][c.SampleIndex()];
     }
-    int n = clocks_[r.wave].value, flags = r.logic >> 8, shift = r.logic & 15;
-    if (flags & 4)
-      n = -n;
-    else if (flags & 2)
-      n >>= shift;
-    else if (flags & 1)
-      n = (unsigned(n) << shift) & 255;
-    if (r.scale) n = ((n + 128) * r.scale >> 8) - (r.scale >> 1);
-    routed_[i] = ((r.base & 1) ? x : (r.base & 2) ? y : r.constant) + n;
   }
+  for (int i = 0; i < 16; ++i) routed_[i] = EvaluateRoute(i, x, y);
   auto value = [&](int i, int fallback) { return routed_[i] == 0x2323 ? fallback : routed_[i]; };
-  machine.system[0] = ((value(0, x) + value(2, 0)) % 320 + 320) % 320;
-  machine.system[1] = ((value(1, y) + value(3, 0)) % 200 + 200) % 200;
+  machine.system[0] = CursorCoordinate(x, routed_[0], routed_[2], 320);
+  machine.system[1] = CursorCoordinate(y, routed_[1], routed_[3], 200);
   pointer_trail_.push_back({machine.system[0], machine.system[1]});
   while (pointer_trail_.size() > size_t(media_.globals[global_].trailback + 1)) pointer_trail_.pop_front();
   secondary_point_ = cursors_[1][2] ? pointer_trail_.front() : SDL_Point{value(4, 160), value(5, 100)};
@@ -892,7 +1003,7 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
       if (a >= 0 && a <= 2) ui_->effect = a == 0 ? Effect::Decay : a == 1 ? Effect::Line : Effect::Expandor;
       break;
     case PATTERN: {
-      Stroke(*patterns_, ui_->effect, a / 319.f, b / 199.f, now_, ui_->delay_ticks * .02);
+      StartPattern(*patterns_, ui_->effect, a / 319.f, b / 199.f, now_, ui_->delay_ticks * .02, StrokeSource::Kml);
       break;
     }
     case CURSOR:
@@ -975,9 +1086,12 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
     case MWAVE:
       SetWaveSample(a, b, int8_t(c));
       break;
-    case GATE:
-      clocks_[(a - 1) & 7].gated = false;
+    case GATE: {
+      auto& clock = clocks_[(a - 1) & 7];
+      if (clock.gated && clock.phase) clock.value = ScopeWave(a)[clock.SampleIndex()];
+      clock.gated = false;
       break;
+    }
     case LOCK:
       locked_ = true;
       break;

@@ -90,8 +90,8 @@ bool DecayPattern::RemoveDecayLevel(int level) {
 }
 
 void Patterns::Start(Effect effect, float x, float y, double now, double smoothing_delay, float end_x,
-                     float end_y) {
-  active_.push_back({effect, x, y, now, smoothing_delay, end_x, end_y});
+                     float end_y, StrokeSource source) {
+  active_.push_back({effect, x, y, now, smoothing_delay, end_x, end_y, source});
 }
 
 void Patterns::Sample(double now, std::vector<Mark>& marks, float canvas_width, float canvas_height) {
@@ -110,7 +110,7 @@ void Patterns::Sample(double now, std::vector<Mark>& marks, float canvas_width, 
       for (const auto& point : decay) {
         if (point.level > stage) continue;
         marks.push_back({trace.x, trace.y, point.dx, point.dy, point.width, point.height,
-                         (point.colour - (stage - point.level)) & 15});
+                         (point.colour - (stage - point.level)) & 15, trace.source});
       }
     } else if (trace.effect == Effect::Line) {
       if (unit <= 0) continue;
@@ -124,7 +124,7 @@ void Patterns::Sample(double now, std::vector<Mark>& marks, float canvas_width, 
         const int colour = line.mask[i % line.mask.size()];
         if (colour < 0) continue;
         const float t = steps ? float(i) / steps : 0;
-        marks.push_back({trace.x, trace.y, t * dx, t * dy, 1, 1, colour});
+        marks.push_back({trace.x, trace.y, t * dx, t * dy, 1, 1, colour, trace.source});
       }
     } else {
       // Colour steps on the original clock. Interpolate motion between velocity steps
@@ -132,7 +132,7 @@ void Patterns::Sample(double now, std::vector<Mark>& marks, float canvas_width, 
       const float step = std::min(static_cast<float>(age), static_cast<float>(expandor_lifetime));
       for (const auto& point : expandor) {
         marks.push_back({trace.x, trace.y, point.dx + point.vx * step, point.dy + point.vy * step,
-                         point.width, point.height, (point.colour - stage) & 15});
+                         point.width, point.height, (point.colour - stage) & 15, trace.source});
       }
     }
   }

@@ -76,18 +76,27 @@ class KmlPlayer final : public KmlHost {
   enum class Shape { Sine, Triangle, Rising, Falling, Square, Pulse, Rectified, Harmonic };
   void SetWaveShape(int wave, Shape shape);
   struct WaveClock {
+    static constexpr int max_multiplier = 32;
+    static constexpr int max_phase = 359;
     int mode = 0, period = 1, count = 1, start = 0, end = 255, index = 0, direction = 1, value = 0;
+    int multiplier = 1, phase = 0;
     bool gated = false;
+    int SampleIndex() const { return (index + (phase * 256 + 180) / 360) & 255; }
   };
   const WaveClock& Clock(int wave) const { return clocks_[(wave - 1) & 7]; }
   void SetClockMode(int wave, int mode);
   void SetClockPeriod(int wave, int period);
+  void SetClockMultiplier(int wave, int multiplier);
+  void SetClockPhase(int wave, int degrees);
   void SetClockRange(int wave, int start, int end);
   void TriggerClock(int wave);
   struct Route {
     int base = 0, constant = 0, wave = 0, logic = 0, scale = 0;
+    bool muted = false;
+    int SignedScale() const { return scale ? scale : 256; }  // An Atari scale word of zero means unity.
   };
   Route& OscRoute(int destination) { return routes_.at(destination); }
+  const Route& OscRoute(int destination) const { return routes_.at(destination); }
   int RouteOutput(int destination) const { return routed_.at(destination); }
   static constexpr const char* examples[]{"KMLDEMO", "DEMO1", "DEMO2", "FOR1024K"};
   bool Trigger(SDL_Scancode scan);
@@ -97,16 +106,18 @@ class KmlPlayer final : public KmlHost {
   void Tick(Controls& ui, Patterns& patterns, double time, int x, int y, int buttons);
   void DrawEffects(int w, int h);
   bool CursorVisible() const { return cursors_[0][0] && cursors_[0][1]; }
+  std::optional<SDL_FPoint> ModulatedPointer(float x, float y) const;
   void Stroke(Patterns& patterns, Effect effect, float x, float y, double time, double delay);
-  void DrawMarks(int width, int height, const std::vector<Mark>& marks);
+  void DrawMarks(int width, int height, const std::vector<Mark>& marks, int brush_symmetry);
   PaletteColours Displayed(const PaletteColours& palette) const;
   int Command(KmlOp op, KmlArgs& args, int channel) override;
 
  private:
   void ApplyEditor(KmlBank bank, int program, int input, int output, bool play);
-  bool LoadEmptyBank();
+  bool LoadEmptyBank(const KmlBank& bank = {});
+  enum class BankOrigin { File, Macro, New };
   bool Load(std::span<const uint8_t> bytes, std::string title, const std::filesystem::path& dir,
-            KmlMedia media, std::span<const uint8_t> macro = {}, bool boot = false);
+            KmlMedia media, BankOrigin origin = BankOrigin::File, std::span<const uint8_t> macro = {});
   bool LoadMacro(const std::filesystem::path& dir, std::span<const uint8_t> bytes);
   int last_program_ = 0;
   unsigned bank_revision_ = 0;
@@ -115,9 +126,12 @@ class KmlPlayer final : public KmlHost {
   void RefreshBindings();
   static void Describe(KmlBinding& binding, const KmlBank& bank, uint32_t signature);
   void Plot(int x, int y, int colour);
+  void StartPattern(Patterns& patterns, Effect effect, float x, float y, double time, double delay,
+                    StrokeSource source);
   template <class Draw>
   void Transform(int x, int y, Draw draw) const;
   void Oscillators(int x, int y);
+  int EvaluateRoute(int destination, int x, int y) const;
   std::array<WaveClock, 8> clocks_{};
   std::array<Route, 16> routes_{};
   using WaveImage = std::array<uint8_t, 2400>;

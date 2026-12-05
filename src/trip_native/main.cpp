@@ -14,23 +14,15 @@ using trip_native::Mark;
 using trip_native::Patterns;
 
 void DrawPatterns(SDL_Renderer* renderer, int width, int height, const std::vector<Mark>& marks,
-                  const trip_native::PaletteColours& shown, bool mirror, int symmetry_mask) {
+                  const trip_native::PaletteColours& shown, int symmetry_mask) {
   const float unit = std::min(width / 320.0f, height / 200.0f);
+  std::array<SDL_FRect, 8> copies;
   for (const Mark& mark : marks) {
     const SDL_Color colour = shown[mark.colour];
     SDL_SetRenderDrawColor(renderer, colour.r, colour.g, colour.b, 255);
-    const SDL_FRect rect{mark.centre_x * width + (mark.dx - mark.width / 2) * unit,
-                         mark.centre_y * height + (mark.dy - mark.height / 2) * unit, mark.width * unit,
-                         mark.height * unit};
-    if (!mirror) {
-      SDL_RenderFillRect(renderer, &rect);
-      continue;
-    }
-    SDL_FRect copies[8];
-    int count = 0;
-    for (int i = 0; i < 8; ++i)
-      if (symmetry_mask & (1 << i)) copies[count++] = trip_native::SymmetryCopy(rect, width, height, i);
-    if (count) SDL_RenderFillRects(renderer, copies, count);
+    auto rect = trip_native::MarkRect(mark, width, height, unit);
+    int count = trip_native::SymmetryCopies(rect, width, height, symmetry_mask, copies);
+    if (count) SDL_RenderFillRects(renderer, copies.data(), count);
   }
 }
 
@@ -255,12 +247,25 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
     if (!scripts.name.empty()) {
       scripts.canvas.BeginEffects();
       scripts.DrawEffects(canvas_w, canvas_h);
-      scripts.DrawMarks(canvas_w, canvas_h, marks);
+      scripts.DrawMarks(canvas_w, canvas_h, marks, controls.BrushSymmetry());
       scripts.canvas.Present(renderer, shown);
     } else
-      DrawPatterns(renderer, canvas_w, canvas_h, marks, shown, controls.mirror, controls.symmetry_mask);
+      DrawPatterns(renderer, canvas_w, canvas_h, marks, shown, controls.BrushSymmetry());
     controls.CompositeVideo(canvas_w, canvas_h, now);
     SDL_SetRenderScale(renderer, sx, sy);
+    if (!scripts.name.empty() && scripts.CursorVisible() && SDL_GetMouseFocus() == window &&
+        !controls.EditingStars() && !controls.EditorConsumesPointer(pointerX, pointerY) &&
+        pointerX >= 0 && pointerY >= 0 && pointerX < canvas.w && pointerY < canvas.h) {
+      if (auto brush = scripts.ModulatedPointer(pointerX / canvas.w, pointerY / canvas.h)) {
+        float x = brush->x * (canvas.w - 1), y = brush->y * (canvas.h - 1);
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        const SDL_FRect backing[] = {{x - 5, y - 1, 11, 3}, {x - 1, y - 5, 3, 11}};
+        SDL_RenderFillRects(renderer, backing, 2);
+        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+        SDL_RenderLine(renderer, x - 4, y, x + 4, y);
+        SDL_RenderLine(renderer, x, y - 4, x, y + 4);
+      }
+    }
     controls.Draw(patterns, gesture, shown, SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN);
     SDL_SetRenderScale(renderer, 1, 1);
     if (!SDL_RenderPresent(renderer)) return 1;

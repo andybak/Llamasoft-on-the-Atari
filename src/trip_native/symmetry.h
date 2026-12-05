@@ -1,9 +1,15 @@
 #pragma once
 
 #include <SDL3/SDL.h>
+#include "pattern.h"
 
 namespace trip_native {
 constexpr int kFourWay = 0x0f;
+
+inline SDL_FRect MarkRect(const Mark& mark, float width, float height, float unit) {
+  return {mark.centre_x * width + (mark.dx - mark.width / 2) * unit,
+          mark.centre_y * height + (mark.dy - mark.height / 2) * unit, mark.width * unit, mark.height * unit};
+}
 
 // The low two bits reflect across the canvas axes. The third exchanges the axes first.
 inline SDL_FRect SymmetryCopy(SDL_FRect rect, float width, float height, int index) {
@@ -14,5 +20,16 @@ inline SDL_FRect SymmetryCopy(SDL_FRect rect, float width, float height, int ind
   if (index & 1) rect.x = width - rect.x - rect.w;
   if (index & 2) rect.y = height - rect.y - rect.h;
   return rect;
+}
+
+inline int SymmetryCopies(SDL_FRect rect, float width, float height, int mask, std::array<SDL_FRect, 8>& copies) {
+  if (mask == 1) {
+    copies[0] = rect;
+    return 1;
+  }
+  int count = 0;
+  for (int i = 0; i < 8; ++i)
+    if (mask & (1 << i)) copies[count++] = SymmetryCopy(rect, width, height, i);
+  return count;
 }
 }  // namespace trip_native

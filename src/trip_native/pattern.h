@@ -9,6 +9,7 @@
 namespace trip_native {
 
 enum class Effect { Decay, Expandor, Line };
+enum class StrokeSource { Brush, Kml };
 
 struct LinePattern {
   bool operator==(const LinePattern&) const = default;
@@ -45,6 +46,7 @@ struct Mark {
   float centre_x, centre_y;
   float dx, dy, width, height;
   int colour;
+  StrokeSource source = StrokeSource::Brush;
 };
 
 constexpr int kMaxPatternRadius = 128;
@@ -152,7 +154,7 @@ struct PatternDefinitions : DecayBank, ExpandorBank, LineBank {
 class Patterns : public PatternDefinitions {
  public:
   void Start(Effect effect, float x, float y, double now, double smoothing_delay, float end_x = .5f,
-             float end_y = .5f);
+             float end_y = .5f, StrokeSource source = StrokeSource::Brush);
   void Sample(double now, std::vector<Mark>& marks, float canvas_width = 320, float canvas_height = 200);
   void Clear() { active_.clear(); }
 
@@ -162,6 +164,7 @@ class Patterns : public PatternDefinitions {
     float x, y;
     double start, delay;
     float end_x, end_y;
+    StrokeSource source;
   };
   std::vector<Trace> active_;
 };
