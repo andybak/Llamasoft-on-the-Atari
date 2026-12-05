@@ -539,6 +539,17 @@ void CheckScopeDefaults() {
   player.Tick(ui, patterns, 0, 160, 100, 0);
   player.Tick(ui, patterns, .02, 160, 100, 0);
   Check(player.ScopeValue(0, ScopeField::XPhase) != 0, "fresh scope phase moves without additional clicks");
+  const auto colour = player.ScopeModulation(0, 9);
+  Check(colour.wave == 1 && colour.speed == 8 && colour.amplitude == 7,
+        "fresh scope scans visible palette slots across each trace");
+  player.canvas.Resize(320, 200);
+  player.canvas.BeginEffects();
+  player.DrawEffects(320, 200, 1);
+  std::array<bool, 16> used{};
+  for (int y = 0; y < 200; ++y)
+    for (int x = 0; x < 320; ++x) used[player.canvas.Peek(x, y)] = true;
+  Check(std::count(used.begin() + 1, used.begin() + 15, true) >= 8 && !used[15],
+        "fresh scope renders several colours immediately");
   player.SetScopeModulation(0, 2, {-1, 166});
   player.SetScopeValue(0, ScopeField::Enabled, 0);
   Check(player.OpenScope() && player.ScopeModulation(0, 2).wave < 1 &&
@@ -559,7 +570,8 @@ void CheckScopeDefaults() {
   std::string error;
   Check(KmlBank{}.Encode(bank, error) && WriteBankFile(path, bank) && player.LoadFile(path), "load imported scope fixture");
   Check(player.OpenScope() && player.ScopeModulation(0, 2).wave < 1 &&
-            !player.ScopeValue(0, ScopeField::Enabled), "imported KML avoids fresh-instrument defaults");
+            !player.ScopeValue(0, ScopeField::Enabled) && player.ScopeModulation(0, 9).wave < 1 &&
+            player.ScopeValue(0, ScopeField::Colour) == 15, "imported KML avoids fresh-instrument defaults");
   std::filesystem::remove(path);
 }
 
@@ -580,6 +592,7 @@ void CheckScopeModulation() {
   Check(player.ScopeModulation(0, 2).wave == 1 && player.ScopeValue(0, ScopeField::Enabled),
         "choosing a modulation wave enables the selected trace");
   Check(player.ScopeModulation(1, 2).wave < 1, "trace modulation is independent");
+  player.SetScopeValue(0, ScopeField::Colour, 15);
   player.canvas.Resize(320, 200);
   player.SetScopeValue(0, ScopeField::Trail, 0);
   auto frame = [&] {
@@ -644,6 +657,7 @@ void CheckScopeSymmetry() {
   auto lit = [&](int x, int y) { return player.canvas.Peek(x, y) == 15; };
   click(595, 560);  // Tools
   click(815, 66);   // Sillyscope
+  player.SetScopeValue(0, ScopeField::Colour, 15);
   player.canvas.Resize(320, 200);
   command(XAMPLITUDE, {1, -1, 0});
   command(YAMPLITUDE, {1, -1, 0});

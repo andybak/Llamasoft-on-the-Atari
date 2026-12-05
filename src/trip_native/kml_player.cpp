@@ -236,7 +236,7 @@ bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const st
     t.osc[4].phase = 120;
     t.osc[5].phase = 85;
     t.osc[8].phase = 8;
-    t.osc[9].phase = 15;
+    t.osc[9] = origin == BankOrigin::New ? Osc{1, 0, 8, 7} : Osc{-1, 15};
     for (auto& osc : t.osc) osc.sampled = SampleOsc(osc);
   }
   for (size_t i = 0; i < media_.maps.size(); ++i) maps_[i] = std::move(media_.maps[i]);
