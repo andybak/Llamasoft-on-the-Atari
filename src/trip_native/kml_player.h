@@ -15,6 +15,8 @@ class Controls;
 struct ScopeOscillator {
   int wave = -1, phase = 0, speed = 0, amplitude = 0;
   int sampled = 0;
+  int phase_offset = 0; // Fixed degrees, independent of the moving readhead.
+  int SampleIndex() const { return (phase + (phase_offset * 256 + 180) / 360) & 255; }
 };
 enum class ScopeField { Enabled, Laser, XWave, YWave, XSweep, YSweep, XPhase, YPhase, Trail, Colour, XAmplitude, YAmplitude, XCentre, YCentre, Count };
 // Indices of the original KML star registers in KmlMachine::system.
@@ -103,6 +105,8 @@ class KmlPlayer final : public KmlHost {
       ScopeField::Trail, ScopeField::Colour};
   ScopeOscillator ScopeModulation(int trace, int parameter) const;
   void SetScopeModulation(int trace, int parameter, ScopeOscillator oscillator);
+  void UseScopeModulationWave(int trace, int parameter, int wave = 0);
+  void FollowScopeParameter(int trace, int parameter);
   int ScopeValue(int trace, ScopeField field) const;
   bool ScopeEdited(int trace, ScopeField field) const;
   void SetScopeValue(int trace, ScopeField field, int value);

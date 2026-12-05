@@ -222,6 +222,7 @@ class Controls : public InstrumentSettings {
   void MoveScopeSlider(float x);
   int scope_trace_ = 0, scope_slider_ = 0;
   int scope_page_ = 0, scope_parameter_ = 2, scope_mod_slider_ = 0;
+  bool scope_parameter_picker_ = false;
   SDL_Point rotation_pivot_{};
   SDL_Point decay_pivot_{};
   bool rotate_all_levels_ = true;

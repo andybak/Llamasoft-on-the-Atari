@@ -703,6 +703,7 @@ void Controls::ScopePanel(const SDL_FPoint* press) {
   }
   for (int i = 0; i < 2; ++i) {
     if (LiveButton(press, {x + 66 * i, 52, 62, 26}, i == 0 ? "Trace 1" : "Trace 2", scope_trace_ == i)) {
+      scope_parameter_picker_ = false;
       scope_trace_ = i;
       return;
     }
@@ -718,7 +719,7 @@ void Controls::ScopePanel(const SDL_FPoint* press) {
   constexpr const char* pages[] = {"Trace", "Geometry", "Modulation"};
   for (int i = 0; i < 3; ++i)
     if (LiveButton(press, {x + 105 * i, 90, 101, 25}, pages[i], scope_page_ == i))
-      scope_page_ = i;
+      { scope_page_ = i; scope_parameter_picker_ = false; }
   if (scope_page_ == 2) {
     ScopeModulationPanel(press);
     return;
@@ -802,12 +803,16 @@ void Controls::MoveScopeModulation(float x) {
   const int limit = std::max(std::abs(field.low), std::abs(field.high));
   int low = field.low, high = field.high;
   if (oscillator.wave > 0) {
-    const int lows[] = {-128, -limit, 0}, highs[] = {127, limit, 255};
+    const int lows[] = {-128, -limit, 0}, highs[] = {127, limit, 359};
     low = lows[scope_mod_slider_];
     high = highs[scope_mod_slider_];
   }
   int value = LiveSliderValue(x, width_ - PanelWidth() + 16, low, high);
-  if (oscillator.wave < 1 || scope_mod_slider_ == 2) oscillator.phase = value;
+  if (oscillator.wave < 1) {
+    scripts.SetScopeValue(scope_trace_, field.field, value);
+    return;
+  }
+  if (scope_mod_slider_ == 2) oscillator.phase_offset = value;
   else if (scope_mod_slider_ == 0) oscillator.speed = value;
   else oscillator.amplitude = value;
   scripts.SetScopeModulation(scope_trace_, scope_parameter_, oscillator);
@@ -815,50 +820,68 @@ void Controls::MoveScopeModulation(float x) {
 
 void Controls::ScopeModulationPanel(const SDL_FPoint* press) {
   const float x = width_ - PanelWidth() + 16;
-  for (int direction : {-1, 1})
-    if (LiveButton(press, {x + (direction < 0 ? 0 : 280), 132, 32, 25}, direction < 0 ? "<" : ">"))
-      scope_parameter_ = (scope_parameter_ + direction + 10) % 10;
   const auto& field = scope_modulation[scope_parameter_];
-  if (!press) {
-    Text(x + 44, 136, field.name, 14, ink);
-    Text(x, 160, "Modulation wave", 12, muted);
+  if (!press) Text(x, 136, "Parameter", 12, muted);
+  if (LiveButton(press, {x + 80, 132, 232, 25}, field.name, scope_parameter_picker_))
+    scope_parameter_picker_ = !scope_parameter_picker_;
+  if (scope_parameter_picker_) {
+    for (int i = 0; i < 10; ++i) {
+      const auto osc = scripts.ScopeModulation(scope_trace_, i);
+      const auto label = std::string(scope_modulation[i].name) +
+                         (osc.wave > 0 ? " / W" + std::to_string(osc.wave) : " / Fixed");
+      if (LiveButton(press, {x + (i % 2) * 158, 172 + (i / 2) * 34.f, 154, 29},
+                     label.c_str(), i == scope_parameter_)) {
+        scope_parameter_ = i;
+        scope_parameter_picker_ = false;
+        return;
+      }
+    }
+    return;
   }
   auto oscillator = scripts.ScopeModulation(scope_trace_, scope_parameter_);
+  if (!press) Text(x, 164, "Source waveform", 12, muted);
   for (int wave = 1; wave <= 8; ++wave) {
     const auto label = std::to_string(wave);
-    if (LiveButton(press, {x + (wave - 1) * 39, 176, 35, 26}, label.c_str(), oscillator.wave == wave)) {
-      if (oscillator.wave != wave) {
-        oscillator.wave = wave;
-        oscillator.phase = 0;
-        oscillator.speed = 1;
-        oscillator.amplitude = std::min(128, std::max(std::abs(field.low), std::abs(field.high)));
-      }
-      scripts.SetScopeModulation(scope_trace_, scope_parameter_, oscillator);
-      scripts.SetScopeValue(scope_trace_, ScopeField::Enabled, 1);
+    if (LiveButton(press, {x + (wave - 1) * 39, 184, 35, 38}, label.c_str(), oscillator.wave == wave)) {
+      scripts.UseScopeModulationWave(scope_trace_, scope_parameter_, wave);
+      return;
+    }
+    if (!press) {
+      const auto& samples = scripts.ScopeWave(wave);
+      const float left = x + (wave - 1) * 39 + 4;
+      for (int i = 1; i < 27; ++i)
+        Line(left + i - 1, 215 - samples[(i - 1) * 255 / 26] / 32.f,
+             left + i, 215 - samples[i * 255 / 26] / 32.f, muted);
     }
   }
-  if (LiveButton(press, {x, 214, 100, 25}, "Constant", oscillator.wave < 1)) {
-    oscillator = {-1, scripts.ScopeValue(scope_trace_, field.field)};
-    scripts.SetScopeModulation(scope_trace_, scope_parameter_, oscillator);
+  if (!press) {
+    const auto output = "Now " + std::to_string(scripts.ScopeValue(scope_trace_, field.field));
+    Text(x + 224, 164, output.c_str(), 12, muted);
   }
-  if (LiveButton(press, {x + 204, 214, 108, 25}, "Follow KML")) {
-    scripts.FollowScope(scope_trace_);
+  if (LiveButton(press, {x, 234, 100, 25}, "Fixed value", oscillator.wave < 1)) {
+    scripts.SetScopeValue(scope_trace_, field.field, scripts.ScopeValue(scope_trace_, field.field));
+    return;
+  }
+  if (LiveButton(press, {x + 106, 234, 100, 25}, "Waveform", oscillator.wave > 0)) {
+    scripts.UseScopeModulationWave(scope_trace_, scope_parameter_);
+    return;
+  }
+  if (LiveButton(press, {x + 212, 234, 100, 25}, "Reset target")) {
+    scripts.FollowScopeParameter(scope_trace_, scope_parameter_);
     return;
   }
   if (oscillator.wave < 1) {
-    if (auto value = LiveSlider(press, x, 252, "Value", field.low, field.high, oscillator.phase, true,
-                                Drag::ScopeModSlider, scope_mod_slider_, 0)) {
-      oscillator.phase = *value;
-      scripts.SetScopeModulation(scope_trace_, scope_parameter_, oscillator);
-    }
+    if (auto value = LiveSlider(press, x, 274, "Value", field.low, field.high, oscillator.phase, true,
+                                Drag::ScopeModSlider, scope_mod_slider_, 0))
+      scripts.SetScopeValue(scope_trace_, field.field, *value);
     return;
   }
   const int limit = std::max(std::abs(field.low), std::abs(field.high));
-  const char* names[] = {"Speed", "Amount", "Phase"};
-  const int low[] = {-128, -limit, 0}, high[] = {127, limit, 255};
-  int* values[] = {&oscillator.speed, &oscillator.amplitude, &oscillator.phase};
+  const char* names[] = {"Speed", "Amount", "Phase deg"};
+  const int low[] = {-128, -limit, 0}, high[] = {127, limit, 359};
+  int* values[] = {&oscillator.speed, &oscillator.amplitude, &oscillator.phase_offset};
   for (int i = 0; i < 3; ++i)
-    if (auto value = LiveSlider(press, x, 252 + 38.f * i, names[i], low[i], high[i], *values[i], true,
+    if (auto value = LiveSlider(press, x, 274 + 38.f * i, names[i], low[i], high[i], *values[i], true,
                                 Drag::ScopeModSlider, scope_mod_slider_, i)) {
       *values[i] = *value;
       scripts.SetScopeModulation(scope_trace_, scope_parameter_, oscillator);

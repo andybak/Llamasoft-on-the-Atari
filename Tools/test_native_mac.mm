@@ -639,6 +639,39 @@ void CheckScopeModulation() {
   const auto phase = player.ScopeModulation(0, 2).phase;
   frame();
   Check(player.ScopeModulation(0, 2).phase == phase, "disabled traces pause their own modulation");
+  player.SetScopeValue(0, ScopeField::Enabled, 1);
+  ScopeOscillator offset{1, 0, 1, 128};
+  offset.phase_offset = 90;
+  player.SetScopeModulation(0, 2, offset);
+  Check(player.ScopeModulation(0, 2).sampled == player.ScopeWave(1)[64],
+        "quarter-cycle modulator offset samples the correct wave position");
+  for (int tick = 0; tick < 20; ++tick) frame();
+  Check(player.ScopeModulation(0, 2).phase_offset == 90 && player.ScopeModulation(0, 2).phase != 0,
+        "phase offset stays fixed while the oscillator advances");
+  const auto running = player.ScopeModulation(0, 2);
+  player.SetScopeValue(0, ScopeField::XPhase, 23);
+  Check(player.ScopeModulation(0, 2).wave < 1, "fixed value masks waveform modulation");
+  player.UseScopeModulationWave(0, 2, 3);
+  const auto restored = player.ScopeModulation(0, 2);
+  Check(restored.wave == 3 && restored.phase_offset == 90 && restored.speed == running.speed &&
+            restored.amplitude == running.amplitude && restored.phase == running.phase,
+        "switching waveform restores amount speed offset and playhead");
+  player.UseScopeModulationWave(0, 3, 2);
+  player.FollowScopeParameter(0, 3);
+  Check(!player.ScopeEdited(0, ScopeField::YPhase) && player.ScopeModulation(0, 2).wave == 3,
+        "reset target preserves other target assignments");
+  click(880, 100); // Modulation
+  click(800, 144); // Parameter overview
+  click(840, 214); // Y phase
+  click(685, 198); // Wave 2
+  Check(player.ScopeModulation(0, 3).wave == 2 && player.ScopeModulation(0, 2).wave == 3,
+        "parameter overview assigns different source waves independently");
+  click(680, 246); // Fixed value
+  click(790, 246); // Waveform
+  Check(player.ScopeModulation(0, 3).wave == 2, "GUI restores a target's waveform after fixed value");
+  click(900, 246); // Reset target
+  Check(!player.ScopeEdited(0, ScopeField::YPhase) && player.ScopeModulation(0, 2).wave == 3,
+        "GUI resets only the selected target");
   player.Stop();
   Check(!player.ScopeEdited(0, ScopeField::XPhase), "stopping releases live oscillators");
 }

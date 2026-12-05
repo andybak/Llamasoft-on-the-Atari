@@ -609,7 +609,7 @@ void KmlPlayer::SetClockRange(int wave, int start, int end) {
 }
 
 int KmlPlayer::SampleOsc(const Osc& o) const {
-  return o.wave < 1 ? o.phase : (ScopeWave(o.wave)[o.phase & 255] * o.amplitude) >> 7;
+  return o.wave < 1 ? o.phase : (ScopeWave(o.wave)[o.SampleIndex()] * o.amplitude) >> 7;
 }
 
 ScopeOscillator KmlPlayer::ScopeModulation(int trace, int parameter) const {
@@ -621,8 +621,25 @@ void KmlPlayer::SetScopeModulation(int trace, int parameter, ScopeOscillator osc
   auto& t = traces_[trace];
   oscillator.wave = std::clamp(oscillator.wave, -1, 8);
   oscillator.speed = std::clamp(oscillator.speed, -128, 127);
+  oscillator.phase_offset = std::clamp(oscillator.phase_offset, 0, 359);
   oscillator.sampled = SampleOsc(oscillator);
   t.modulation_edits[parameter] = oscillator;
+  t.edits[int(scope_parameters[parameter])].reset();
+}
+void KmlPlayer::UseScopeModulationWave(int trace, int parameter, int wave) {
+  auto& t = traces_[trace];
+  auto oscillator = t.modulation_edits[parameter].value_or(t.osc[parameter]);
+  if (oscillator.wave < 1) {
+    constexpr int amounts[] = {127, 127, 128, 128, 128, 128, 128, 128, 15, 7};
+    oscillator = {1, 0, 1, amounts[parameter]};
+  }
+  if (wave > 0) oscillator.wave = wave;
+  SetScopeModulation(trace, parameter, oscillator);
+  SetScopeValue(trace, ScopeField::Enabled, 1);
+}
+void KmlPlayer::FollowScopeParameter(int trace, int parameter) {
+  auto& t = traces_[trace];
+  t.modulation_edits[parameter].reset();
   t.edits[int(scope_parameters[parameter])].reset();
 }
 int KmlPlayer::ScopeValue(int trace, ScopeField field) const {
