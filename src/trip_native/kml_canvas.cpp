@@ -1,4 +1,5 @@
 #include "kml_canvas.h"
+#include "symmetry.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -112,6 +113,14 @@ void KmlCanvas::EffectRect(float x, float y, float w, float h, int colour) {
   for (int row = std::max(0, int(std::floor(y))); row < std::min(height_, int(std::ceil(y + h))); ++row)
     Span(effects_, row, left, right, 1 + (colour & 15));
   dirty_ = true;
+}
+void KmlCanvas::SymmetricEffectRect(SDL_FRect rect, int colour, int mask) {
+  std::array<SDL_FRect, 8> copies;
+  int count = SymmetryCopies(rect, width_, height_, mask, copies);
+  for (int i = 0; i < count; ++i) {
+    const auto& r = copies[i];
+    EffectRect(r.x, r.y, r.w, r.h, colour);
+  }
 }
 void KmlCanvas::EffectLine(float x, float y, float u, float v, int colour) {
   Line(effects_, x, y, u, v, 1 + (colour & 15));

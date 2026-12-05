@@ -19,7 +19,7 @@ struct InstrumentSettings {
   Effect effect = Effect::Expandor;
   bool mirror = true, cycle = true;
   int symmetry_mask = kFourWay;
-  int BrushSymmetry() const { return mirror ? symmetry_mask : 1; }
+  int ActiveSymmetry() const { return mirror ? symmetry_mask : 1; }
   int delay_ticks = 4;
   bool operator==(const InstrumentSettings&) const = default;
 };

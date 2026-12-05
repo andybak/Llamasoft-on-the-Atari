@@ -246,11 +246,11 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
     patterns.Sample(now, marks, canvas_w, canvas_h);
     if (!scripts.name.empty()) {
       scripts.canvas.BeginEffects();
-      scripts.DrawEffects(canvas_w, canvas_h);
-      scripts.DrawMarks(canvas_w, canvas_h, marks, controls.BrushSymmetry());
+      scripts.DrawEffects(canvas_w, canvas_h, controls.ActiveSymmetry());
+      scripts.DrawMarks(canvas_w, canvas_h, marks, controls.ActiveSymmetry());
       scripts.canvas.Present(renderer, shown);
     } else
-      DrawPatterns(renderer, canvas_w, canvas_h, marks, shown, controls.BrushSymmetry());
+      DrawPatterns(renderer, canvas_w, canvas_h, marks, shown, controls.ActiveSymmetry());
     controls.CompositeVideo(canvas_w, canvas_h, now);
     SDL_SetRenderScale(renderer, sx, sy);
     if (!scripts.name.empty() && scripts.CursorVisible() && SDL_GetMouseFocus() == window &&

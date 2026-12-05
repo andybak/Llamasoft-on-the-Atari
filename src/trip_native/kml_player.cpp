@@ -17,6 +17,7 @@ constexpr int keyIndex[] = {
 };
 int Word(std::span<const uint8_t> b, size_t p) { return b[p] * 256 + b[p + 1]; }
 constexpr int route_off = 0x2323;
+int StarTrailLength(int length) { return std::clamp(length, 0, KmlPlayer::max_star_trail); }
 int CursorCoordinate(int mouse, int position, int offset, int extent) {
   int value = (position == route_off ? mouse : position) + (offset == route_off ? 0 : offset);
   return (value % extent + extent) % extent;
@@ -339,7 +340,7 @@ int KmlPlayer::StarValue(StarParam param) const {
     case StarParam::Height:
       return 1 + (value & 7);
     case StarParam::Trail:
-      return value & 7;
+      return StarTrailLength(value);
     case StarParam::FirstColour:
     case StarParam::LastColour:
       return value & 15;
@@ -348,6 +349,9 @@ int KmlPlayer::StarValue(StarParam param) const {
     default:
       return value;
   }
+}
+void KmlPlayer::SetStarValue(StarParam param, int value) {
+  star_edits_[int(param)] = param == StarParam::Trail ? StarTrailLength(value) : value;
 }
 bool KmlPlayer::HasStarEdits() const {
   return emission_edit_.has_value() ||
@@ -756,16 +760,9 @@ void KmlPlayer::DrawMarks(int w, int h, const std::vector<Mark>& marks, int brus
   float unit = std::min(w / 320.f, h / 200.f);
   bool transformed = fx_ || std::any_of(routed_.begin() + 6, routed_.begin() + 10,
                                         [](int value) { return value != route_off; });
-  std::array<SDL_FRect, 8> copies;
   for (const auto& m : marks) {
     int mask = m.source == StrokeSource::Brush ? brush_symmetry : 1;
-    auto paint = [&](SDL_FRect rect) {
-      int count = SymmetryCopies(rect, w, h, mask, copies);
-      for (int i = 0; i < count; ++i) {
-        const auto& r = copies[i];
-        canvas.EffectRect(r.x, r.y, r.w, r.h, m.colour);
-      }
-    };
+    auto paint = [&](SDL_FRect rect) { canvas.SymmetricEffectRect(rect, m.colour, mask); };
     if (m.source == StrokeSource::Brush && !transformed) {
       paint(MarkRect(m, w, h, unit));
       continue;
@@ -856,7 +853,7 @@ void KmlPlayer::AddStar() {
             s[10] & 15,
             s[11] & 15,
             std::max(1, int(s[13])),
-            s[9] & 7};
+            StarTrailLength(s[9])};
   star.bounce = s[12] != 0;
   if (placed) star.screen_origin = SDL_Point{x, y};
   stars_.push_back(std::move(star));
@@ -901,8 +898,6 @@ void KmlPlayer::Effects() {
       y += star.screen_offset.y;
       star.expired = !denom || x < 0 || x > 319 || y < 0 || y > 199;
       if (!star.expired) star.trail.push_back({x, y});
-      int trail = star_edits_[int(StarParam::Trail)].value_or(star.trailLength);
-      while (star.trail.size() > size_t(1 + trail)) star.trail.pop_front();
       star.x = int16_t(star.x + vx);
       star.y = int16_t(star.y + vy);
       star.z = int16_t(star.z + vz);
@@ -915,6 +910,8 @@ void KmlPlayer::Effects() {
                                           : phase % range;
       star.colour = low + (high >= low ? step : -step);
     }
+    int trail = star_edits_[int(StarParam::Trail)].value_or(star.trailLength);
+    while (star.trail.size() > size_t(1 + trail)) star.trail.pop_front();
     ++it;
   }
   for (int index = 0; index < int(traces_.size()); ++index) {
@@ -937,7 +934,7 @@ void KmlPlayer::Effects() {
     }
   }
 }
-void KmlPlayer::DrawEffects(int w, int h) {
+void KmlPlayer::DrawEffects(int w, int h, int star_symmetry) {
   for (int index = 0; index < int(traces_.size()); ++index) {
     const auto& t = traces_[index];
     if (ScopeValue(index, ScopeField::Enabled)) {
@@ -969,8 +966,8 @@ void KmlPlayer::DrawEffects(int w, int h) {
     int height = star_edits_[int(StarParam::Height)].value_or(star.height);
     for (auto pt : star.trail)
       Transform(pt.x, pt.y, [&](SDL_Point p) {
-        canvas.EffectRect(p.x * w / 320.f, p.y * h / 200.f, std::max(1.f, width * w / 320.f),
-                          std::max(1.f, height * h / 200.f), star.colour);
+        canvas.SymmetricEffectRect({p.x * w / 320.f, p.y * h / 200.f, std::max(1.f, width * w / 320.f),
+                                    std::max(1.f, height * h / 200.f)}, star.colour, star_symmetry);
       });
   }
   if (cursors_[1][0] && cursors_[1][1]) {

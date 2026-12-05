@@ -564,7 +564,7 @@ struct StarSlider {
 constexpr StarSlider star_sliders[] = {
     {StarParam::Interval, "Interval", 1, 50},      {StarParam::VelocityX, "X velocity", -64, 64},
     {StarParam::VelocityY, "Y velocity", -64, 64}, {StarParam::VelocityZ, "Z velocity", -256, 256},
-    {StarParam::Spin, "Spin", -128, 127},          {StarParam::Trail, "Trail length", 0, 7},
+    {StarParam::Spin, "Spin", -128, 127},          {StarParam::Trail, "Trail length", 0, KmlPlayer::max_star_trail},
     {StarParam::Width, "Star width", 1, 8},        {StarParam::Height, "Star height", 1, 8}};
 constexpr float live_track_x = 111, live_track_w = 142;
 enum WaveSlider { Period, Multiplier, Phase, RangeStart, RangeEnd, Constant, Shift, Amplitude };

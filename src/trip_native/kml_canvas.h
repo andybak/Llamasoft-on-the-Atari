@@ -18,6 +18,7 @@ class KmlCanvas {
   void Display(int page);
   void BeginEffects();
   void EffectRect(float x, float y, float w, float h, int colour);
+  void SymmetricEffectRect(SDL_FRect rect, int colour, int mask);
   void EffectLine(float x, float y, float u, float v, int colour);
   void Snapshot(int destination, bool merge);
   void Slice(const KmlArgs& v);

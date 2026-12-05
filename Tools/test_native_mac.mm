@@ -194,7 +194,7 @@ void CheckOscillatorSymmetry() {
   auto render = [&] {
     patterns.Sample(0, marks);
     player.canvas.BeginEffects();
-    player.DrawMarks(320, 200, marks, ui.BrushSymmetry());
+    player.DrawMarks(320, 200, marks, ui.ActiveSymmetry());
   };
   auto lit = [&](int x, int y) { return player.canvas.Peek(x, y) == 15; };
   patterns.Start(ui.effect, .25f, .2f, 0, 1);
@@ -292,6 +292,61 @@ void CheckWaveMultiplier() {
   Check(player.Clock(2).multiplier == 10 && player.Clock(2).phase == 0, "independent wave clocks");
 }
 
+void CheckStarfieldTrails() {
+  Controls ui(nullptr);
+  auto& player = ui.scripts;
+  Patterns patterns;
+  Gesture gesture;
+  ui.Resize(960, 600);
+  auto click = [&](float x, float y) {
+    Check(ui.Press(x, y, patterns, gesture, 0, nullptr), "starfield controls");
+    ui.EndEdit(patterns);
+  };
+  click(595, 560);  // Tools
+  click(815, 106);  // Starfield
+  click(760, 99);   // Colour & trail
+  click(885, 137);  // Right edge of Trail length
+  Check(player.StarValue(StarParam::Trail) == 127, "live star trail reaches 127 steps");
+  player.SetStarValue(StarParam::OriginX, 20);
+  player.SetStarValue(StarParam::OriginY, 40);
+  player.SetStarValue(StarParam::VelocityX, 1);
+  player.SetStarValue(StarParam::VelocityZ, 0);
+  player.SetStarValue(StarParam::Spin, 0);
+  player.machine.system[16] = 0;  // Fixed depth, one screen pixel of motion per tick.
+  player.machine.system[10] = player.machine.system[11] = 15;
+  player.canvas.Resize(320, 200);
+  player.Tick(ui, patterns, 0, 160, 100, 0);
+  player.SetStarEmission(false);
+  for (int i = 1; i <= 130; ++i) player.Tick(ui, patterns, i * .02, 160, 100, 0);
+  auto render = [&] {
+    player.canvas.BeginEffects();
+    player.DrawEffects(320, 200, ui.ActiveSymmetry());
+  };
+  auto lit = [&](int x, int y) { return player.canvas.Peek(x, y) == 15; };
+  render();
+  Check(!lit(22, 40) && lit(23, 40) && lit(150, 40) && !lit(151, 40),
+        "star retains its head and exactly 127 prior positions");
+  Check(lit(296, 40) && lit(169, 40) && lit(23, 159) && lit(296, 159), "four-way mirrors the whole trail");
+  click(310, 575);  // Bypass dock symmetry
+  render();
+  Check(lit(23, 40) && !lit(296, 40) && !lit(23, 159), "symmetry bypass restores the single trail");
+  click(310, 575);
+  ui.symmetry_mask = 1 << 4;
+  render();
+  Check(!lit(150, 40) && lit(100, 90), "diagonal-only star trail");
+  ui.symmetry_mask = 0;
+  render();
+  Check(!lit(150, 40) && !lit(100, 90), "no star copies when the selection is empty");
+  ui.symmetry_mask = 1;
+  click(743, 137);
+  player.Tick(ui, patterns, 2.62, 160, 100, 0);
+  render();
+  Check(!lit(150, 40) && lit(151, 40), "zero trail trims an existing star to its head");
+  player.FollowStarfield();
+  player.machine.system[9] = 64;
+  Check(player.StarValue(StarParam::Trail) == 64, "KML trail values above seven retain their length");
+}
+
 void CheckMidi() {
   MIDIClientRef client{};
   MIDIEndpointRef src{}, dst{};
@@ -364,6 +419,7 @@ int main() {
     CheckDemoClockDefaults();
     CheckOscillatorSymmetry();
     CheckWaveMultiplier();
+    CheckStarfieldTrails();
     Check(SDL_Init(SDL_INIT_VIDEO), SDL_GetError());
     auto window = SDL_CreateWindow("Trip-A-Tron test", 800, 600, SDL_WINDOW_HIDDEN);
     Check(window != nullptr, SDL_GetError());

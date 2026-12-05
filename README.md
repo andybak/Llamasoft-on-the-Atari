@@ -265,7 +265,7 @@ Expandor motion interpolated between steps. The native player runs KML on eight 
 
 1. Open **Tools → Starfield** to start a fresh starfield with no bank loaded. To edit an original example, open **Scripts & Examples → DEMO2**, press **Z** for **Sine-wave star trail**, then click **Starfield**.
 2. Drag anywhere on the canvas to place the emitter. **Scatter** gives new stars random starting positions. Under **Motion**, change the X, Y and Z velocities or **Spin**. **Interval** sets the time between automatic emissions in 20 ms ticks.
-3. Under **Colour & trail**, choose the first and last palette colours, trail length, and star dimensions. **Stop emission** lets existing stars finish. **Clear stars** removes them immediately. **Follow KML** gives control of the settings back to the running program.
+3. Under **Colour & trail**, choose the palette range, star dimensions and **Trail length**. A length of **0** shows only the head. **127** keeps about 2.5 seconds of movement at 50 ticks per second. The **Symmetry** dock mirrors each star and its full trail, including stars already on screen. **Stop emission** lets existing stars finish. **Clear stars** removes them immediately. **Follow KML** gives control of the settings back to the running program.
 
 #### Video Sequencer (VSEQ)
 

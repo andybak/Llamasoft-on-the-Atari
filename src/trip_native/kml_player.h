@@ -59,8 +59,9 @@ class KmlPlayer final : public KmlHost {
   bool LoadWaveFile(const std::filesystem::path& path);
   bool SaveWaveFile(const std::filesystem::path& path) const;
   bool OpenStarfield();
+  static constexpr int max_star_trail = 127;
   int StarValue(StarParam param) const;
-  void SetStarValue(StarParam param, int value) { star_edits_[int(param)] = value; }
+  void SetStarValue(StarParam param, int value);
   bool StarEdited(StarParam param) const { return star_edits_[int(param)].has_value(); }
   bool StarEmitting() const { return emission_edit_.value_or(starfield_); }
   void SetStarEmission(bool on) { emission_edit_ = on; }
@@ -104,7 +105,7 @@ class KmlPlayer final : public KmlHost {
   void Stop();
   void Unload();
   void Tick(Controls& ui, Patterns& patterns, double time, int x, int y, int buttons);
-  void DrawEffects(int w, int h);
+  void DrawEffects(int w, int h, int star_symmetry);
   bool CursorVisible() const { return cursors_[0][0] && cursors_[0][1]; }
   std::optional<SDL_FPoint> ModulatedPointer(float x, float y) const;
   void Stroke(Patterns& patterns, Effect effect, float x, float y, double time, double delay);
