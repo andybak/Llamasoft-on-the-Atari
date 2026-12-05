@@ -1087,8 +1087,109 @@ void Controls::OpenStarfield() { panel_ = scripts.OpenStarfield() ? Panel::Starf
 
 void Controls::MoveStarOrigin(float x, float y) {
   const auto canvas = Canvas();
-  scripts.SetStarValue(StarParam::OriginX, std::clamp(int(x * 320 / canvas.w), 0, 319));
-  scripts.SetStarValue(StarParam::OriginY, std::clamp(int(y * 200 / canvas.h), 0, 199));
+  SDL_Point point{std::clamp(int(x * 320 / canvas.w), 0, 319), std::clamp(int(y * 200 / canvas.h), 0, 199)};
+  auto emitter = scripts.Emitter();
+  if (drag_ == Drag::StarExtent) {
+    emitter.width = extent_size_.x + 2 * extent_edge_.x * (point.x - extent_start_.x);
+    emitter.height = extent_size_.y + 2 * extent_edge_.y * (point.y - extent_start_.y);
+  } else
+    emitter.center = point;
+  scripts.SetEmitter(emitter);
+}
+
+SDL_FRect Controls::EmitterBox(const StarEmitter& emitter) const {
+  auto area = emitter.Bounds();
+  auto canvas = Canvas();
+  return {area.x * canvas.w / 320, area.y * canvas.h / 200, area.w * canvas.w / 320, area.h * canvas.h / 200};
+}
+
+void Controls::BeginEmitterDrag(float x, float y) {
+  auto emitter = scripts.Emitter();
+  if (emitter.follow_mouse) return;
+  auto canvas = Canvas();
+  auto box = EmitterBox(emitter);
+  drag_ = Drag::StarOrigin;
+  if (star_page_ == StarPage::Emitter && scripts.EmitterEdited() &&
+      Inside(x, y, {box.x - 5, box.y - 5, box.w + 10, box.h + 10}) &&
+      (std::abs(x - (emitter.center.x + .5f) * canvas.w / 320) > 5 ||
+       std::abs(y - (emitter.center.y + .5f) * canvas.h / 200) > 5)) {
+    auto edge = [](float pos, float start, float size) {
+      if (std::abs(pos - start) <= 5) return -1;
+      return std::abs(pos - (start + size)) <= 5 ? 1 : 0;
+    };
+    extent_edge_ = {emitter.width ? edge(x, box.x, box.w) : 0, emitter.height ? edge(y, box.y, box.h) : 0};
+    if (extent_edge_.x || extent_edge_.y) {
+      drag_ = Drag::StarExtent;
+      extent_start_ = {int(x * 320 / canvas.w), int(y * 200 / canvas.h)};
+      extent_size_ = {emitter.width, emitter.height};
+    }
+  }
+  if (!scripts.EmitterEdited()) scripts.SetEmitter(StarEmitter{});
+  MoveStarOrigin(x, y);
+}
+
+void Controls::EmitterPanel(const SDL_FPoint* press, float x) {
+  auto emitter = scripts.Emitter();
+  bool edited = scripts.EmitterEdited();
+  auto button = [&](int dx, int y, int width, const char* name, bool active = false) {
+    return LiveButton(press, {x + dx, float(y), float(width), 24}, name, active);
+  };
+  if (!press) {
+    Text(x, 128, "Center", 13, muted);
+    Text(x, 159, "Spread", 13, muted);
+  }
+  for (int i = 0; i < 2; ++i)
+    if (button(59 + 124 * i, 123, 120, i ? "Follow mouse" : "Click to place", edited && emitter.follow_mouse == bool(i))) {
+      if (!edited) emitter.width = emitter.height = 0;
+      emitter.follow_mouse = i != 0;
+      scripts.SetEmitter(emitter);
+    }
+  constexpr const char* names[] = {"Random", "Sweep", "Orbit"};
+  for (int i = 0; i < 3; ++i)
+    if (button(59 + 83 * i, 154, 79, names[i], edited && emitter.spread == StarSpread(i))) {
+      emitter.spread = StarSpread(i);
+      scripts.SetEmitter(emitter);
+    }
+  for (int axis = 0; axis < 2; ++axis)
+    if (auto value = LiveSlider(press, x, 190.f + 28 * axis, axis ? "Height" : "Width", 0, axis ? 200 : 320,
+                                axis ? emitter.height : emitter.width, edited, Drag::EmitterSlider, emitter_slider_, axis)) {
+      (axis ? emitter.height : emitter.width) = *value;
+      scripts.SetEmitter(emitter);
+    }
+  if (button(0, 248, 78, "Point")) {
+    emitter.width = emitter.height = 0;
+    scripts.SetEmitter(emitter);
+  }
+  if (button(83, 248, 98, "Full canvas")) {
+    emitter.center = {160, 100};
+    emitter.width = 320;
+    emitter.height = 200;
+    scripts.SetEmitter(emitter);
+  }
+  if (press) return;
+  Text(x, 279, emitter.follow_mouse ? "Move over the canvas to steer the emitter." :
+       "Click to place. Drag the edges to resize.", 13, muted);
+  if (!edited) return;
+  auto box = EmitterBox(emitter);
+  auto canvas = Canvas();
+  Colour(renderer_, muted);
+  SDL_RenderRect(renderer_, &box);
+  if (!emitter.follow_mouse) {
+    auto handle = [&](float px, float py) {
+      Fill({std::clamp(px - 2, 0.f, canvas.w - 4), std::clamp(py - 2, 0.f, canvas.h - 4), 4, 4}, muted);
+    };
+    if (emitter.width) {
+      handle(box.x, box.y + box.h / 2);
+      handle(box.x + box.w, box.y + box.h / 2);
+    }
+    if (emitter.height) {
+      handle(box.x + box.w / 2, box.y);
+      handle(box.x + box.w / 2, box.y + box.h);
+    }
+  }
+  float cx = (emitter.center.x + .5f) * canvas.w / 320, cy = (emitter.center.y + .5f) * canvas.h / 200;
+  Line(std::max(0.f, cx - 5), cy, std::min(canvas.w - 1, cx + 5), cy, accent);
+  Line(cx, std::max(0.f, cy - 5), cx, std::min(canvas.h - 1, cy + 5), accent);
 }
 
 void Controls::MoveStarSlider(float x) {
@@ -1106,33 +1207,18 @@ void Controls::StarPanel(const SDL_FPoint* press) {
     scripts.SetStarEmission(true);
   if (LiveButton(press, {x + 103, 49, 99, 26}, "Stop emission")) scripts.SetStarEmission(false);
   if (LiveButton(press, {x + 226, 49, 86, 26}, "Clear stars")) scripts.ClearStars();
-  if (LiveButton(press, {x, 87, 85, 26}, "Motion", !star_appearance_)) star_appearance_ = false;
-  if (LiveButton(press, {x + 89, 87, 108, 26}, "Colour & trail", star_appearance_)) star_appearance_ = true;
+  constexpr const char* pages[] = {"Emitter", "Motion", "Colour & trail"};
+  for (int i = 0; i < 3; ++i)
+    if (LiveButton(press, {x + i * 105, 87, 101, 26}, pages[i], star_page_ == StarPage(i)))
+      star_page_ = StarPage(i);
 
   const float step = std::clamp((height_ - dock - 216.f) / 5, 26.f, 40.f);
-  if (!star_appearance_) {
-    int ox = scripts.StarValue(StarParam::OriginX), oy = scripts.StarValue(StarParam::OriginY);
-    if (!press) {
-      auto position = [](int v) { return v == -1 ? std::string("random") : std::to_string(v); };
-      std::string origin = "Emitter  " + position(ox) + ", " + position(oy);
-      Text(x, 122, origin.c_str(), 14, ink);
-      Text(x, 146, "Drag on the canvas to place the emitter.", 13, muted);
-      if (ox >= 0 && ox <= 319 && oy >= 0 && oy <= 199 && scripts.StarEdited(StarParam::OriginX)) {
-        const auto canvas = Canvas();
-        float cx = (ox + .5f) * canvas.w / 320, cy = (oy + .5f) * canvas.h / 200;
-        Line(std::max(0.f, cx - 7), cy, std::min(canvas.w - 1, cx + 7), cy, muted);
-        Line(cx, std::max(0.f, cy - 7), cx, std::min(canvas.h - 1, cy + 7), muted);
-      }
-    }
-    if (LiveButton(press, {x + 221, 119, 91, 25}, "Scatter", ox == -1 && oy == -1)) {
-      scripts.SetStarValue(StarParam::OriginX, -1);
-      scripts.SetStarValue(StarParam::OriginY, -1);
-    }
-  }
-  int first = star_appearance_ ? 5 : 0, end = star_appearance_ ? int(std::size(star_sliders)) : 5;
+  bool appearance = star_page_ == StarPage::Appearance;
+  if (star_page_ == StarPage::Emitter) EmitterPanel(press, x);
+  int first = appearance ? 5 : 0, end = appearance ? int(std::size(star_sliders)) : star_page_ == StarPage::Motion ? 5 : 0;
   for (int i = first; i < end; ++i) {
     const auto& slider = star_sliders[i];
-    float y = (star_appearance_ ? 126.f : 170.f) + (i - first) * step;
+    float y = 126.f + (i - first) * step;
     if (auto edit =
             LiveSlider(press, x, y, slider.name, slider.low, slider.high, scripts.StarValue(slider.field),
                        scripts.StarEdited(slider.field), Drag::StarSlider, star_slider_, i)) {
@@ -1140,7 +1226,7 @@ void Controls::StarPanel(const SDL_FPoint* press) {
       return;
     }
   }
-  if (star_appearance_) {
+  if (appearance) {
     const auto colours = scripts.Displayed(palette.colours);
     for (int row = 0; row < 2; ++row) {
       StarParam field = row == 0 ? StarParam::FirstColour : StarParam::LastColour;
@@ -1962,8 +2048,7 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
   if (panel_ == Panel::Video && video_.CurrentView() != VideoSequencer::View::Live && Inside(x, y, Canvas()))
     return true;
   if (EditingStars() && Inside(x, y, Canvas())) {
-    drag_ = Drag::StarOrigin;
-    MoveStarOrigin(x, y);
+    BeginEmitterDrag(x, y);
     return true;
   }
   if (!visible_ || Inside(x, y, Canvas())) return false;
@@ -2227,10 +2312,19 @@ void Controls::Move(float x, float y, Patterns& patterns) {
     PaintWave(x, y, false);
     return;
   }
-  if (drag_ == Drag::StarOrigin) {
+  if (drag_ == Drag::StarOrigin || drag_ == Drag::StarExtent) {
     MoveStarOrigin(x, y);
     return;
   }
+  if (drag_ == Drag::EmitterSlider) {
+    auto emitter = scripts.Emitter();
+    int value = LiveSliderValue(x, width_ - PanelWidth() + 16, 0, emitter_slider_ ? 200 : 320);
+    (emitter_slider_ ? emitter.height : emitter.width) = value;
+    scripts.SetEmitter(emitter);
+    return;
+  }
+  if (drag_ == Drag::None && scripts.EmitterFollowsMouse() && Inside(x, y, Canvas()) &&
+      !EditorConsumesPointer(x, y)) MoveStarOrigin(x, y);
   if (drag_ == Drag::StarSlider) {
     MoveStarSlider(x);
     return;

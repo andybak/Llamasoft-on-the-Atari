@@ -28,6 +28,14 @@ enum class StarParam {
   Height
 };
 enum class PreviewKind { Scene, Brush, Palette, Strobe, Control };
+enum class StarSpread { Random, Sweep, Orbit };
+struct StarEmitter {
+  SDL_Point center{160, 100};
+  int width = 0, height = 0;
+  bool follow_mouse = false;
+  StarSpread spread = StarSpread::Random;
+  SDL_Rect Bounds() const;
+};
 struct KmlBinding {
   SDL_Scancode scan;
   int program, channel;
@@ -66,6 +74,10 @@ class KmlPlayer final : public KmlHost {
   bool StarEmitting() const { return emission_edit_.value_or(starfield_); }
   void SetStarEmission(bool on) { emission_edit_ = on; }
   void ClearStars() { stars_.clear(); }
+  StarEmitter Emitter() const;
+  bool EmitterEdited() const { return emitter_.has_value(); }
+  bool EmitterFollowsMouse() const { return emitter_ && emitter_->follow_mouse; }
+  void SetEmitter(StarEmitter emitter);
   bool HasStarEdits() const;
   void FollowStarfield();
   int ScopeValue(int trace, ScopeField field) const;
@@ -169,6 +181,7 @@ class KmlPlayer final : public KmlHost {
     SDL_Point screen_offset{};
   };
   void AddStar();
+  SDL_Point NextEmission();
   void Effects();
   Controls* ui_ = nullptr;
   Patterns* patterns_ = nullptr;
@@ -177,6 +190,8 @@ class KmlPlayer final : public KmlHost {
   std::deque<Star> stars_;
   std::array<std::optional<int>, int(StarParam::Height) + 1> star_edits_{};
   std::optional<bool> emission_edit_;
+  std::optional<StarEmitter> emitter_;
+  unsigned emission_step_ = 0;
   std::mt19937 random_{std::random_device{}()};
   bool macro_pending_ = false;
   bool starfield_ = false, locked_ = false;

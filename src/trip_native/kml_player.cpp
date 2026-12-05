@@ -329,6 +329,7 @@ bool KmlPlayer::OpenStarfield() {
   machine.system[int(StarParam::VelocityZ)] = -18;
   machine.system[int(StarParam::Spin)] = 2;
   machine.system[int(StarParam::Interval)] = 2;
+  SetEmitter({{160, 100}, 64, 40});
   starfield_ = true;
   return true;
 }
@@ -353,12 +354,35 @@ int KmlPlayer::StarValue(StarParam param) const {
 void KmlPlayer::SetStarValue(StarParam param, int value) {
   star_edits_[int(param)] = param == StarParam::Trail ? StarTrailLength(value) : value;
 }
+SDL_Rect StarEmitter::Bounds() const {
+  int w = std::clamp(width, 1, 320), h = std::clamp(height, 1, 200);
+  return {std::clamp(center.x - w / 2, 0, 320 - w), std::clamp(center.y - h / 2, 0, 200 - h), w, h};
+}
+StarEmitter KmlPlayer::Emitter() const {
+  if (emitter_) return *emitter_;
+  StarEmitter result;
+  int x = StarValue(StarParam::OriginX), y = StarValue(StarParam::OriginY);
+  result.center = {x < 0 ? 160 : std::clamp(x, 0, 319), y < 0 ? 100 : std::clamp(y, 0, 199)};
+  result.width = x < 0 ? 320 : 0;
+  result.height = y < 0 ? 200 : 0;
+  return result;
+}
+void KmlPlayer::SetEmitter(StarEmitter emitter) {
+  emitter.center.x = std::clamp(emitter.center.x, 0, 319);
+  emitter.center.y = std::clamp(emitter.center.y, 0, 199);
+  emitter.width = std::clamp(emitter.width, 0, 320);
+  emitter.height = std::clamp(emitter.height, 0, 200);
+  if (!emitter_ || emitter_->spread != emitter.spread) emission_step_ = 0;
+  emitter_ = emitter;
+}
 bool KmlPlayer::HasStarEdits() const {
-  return emission_edit_.has_value() ||
+  return emitter_.has_value() || emission_edit_.has_value() ||
          std::any_of(star_edits_.begin(), star_edits_.end(), [](auto value) { return value.has_value(); });
 }
 void KmlPlayer::FollowStarfield() {
   emission_edit_.reset();
+  emitter_.reset();
+  emission_step_ = 0;
   star_edits_ = {};
 }
 bool KmlPlayer::OpenScope() {
@@ -834,14 +858,41 @@ void KmlPlayer::Oscillators(int x, int y) {
   if (routed_[10] != 0x2323) canvas.Display(routed_[10]);
   if (routed_[11] != 0x2323) machine.system[21] = 1 + (routed_[11] & 63);
 }
+SDL_Point KmlPlayer::NextEmission() {
+  const auto area = emitter_->Bounds();
+  const unsigned step = emission_step_++;
+  switch (emitter_->spread) {
+    case StarSpread::Sweep: {
+      int columns = std::min(16, area.w), rows = std::min(8, area.h);
+      int column = step % columns, row = (step / columns) % rows;
+      return {area.x + column * (area.w - 1) / std::max(1, columns - 1),
+              area.y + row * (area.h - 1) / std::max(1, rows - 1)};
+    }
+    case StarSpread::Orbit: {
+      double angle = (step % 32) * (2 * std::numbers::pi / 32);
+      return {area.x + int(std::lround((area.w - 1) * .5 * (1 + std::cos(angle)))),
+              area.y + int(std::lround((area.h - 1) * .5 * (1 + std::sin(angle))))};
+    }
+    default:
+      return {std::uniform_int_distribution<int>(area.x, area.x + area.w - 1)(random_),
+              std::uniform_int_distribution<int>(area.y, area.y + area.h - 1)(random_)};
+  }
+}
 void KmlPlayer::AddStar() {
   if (stars_.size() >= 64) return;
   auto& s = machine.system;
   auto randomByte = [&]() { return int(random_() & 255); };
   int x = StarValue(StarParam::OriginX), y = StarValue(StarParam::OriginY);
   bool placed = x >= 0 && y >= 0 && StarEdited(StarParam::OriginX) && StarEdited(StarParam::OriginY);
-  if (x == -1) x = randomByte() + randomByte();
-  if (y == -1) y = randomByte();
+  if (emitter_) {
+    auto point = NextEmission();
+    x = point.x;
+    y = point.y;
+    placed = true;
+  } else {
+    if (x == -1) x = randomByte() + randomByte();
+    if (y == -1) y = randomByte();
+  }
   int z = s[16] < 0 ? randomByte() * 8 : s[16];
   Star star{x,
             y,

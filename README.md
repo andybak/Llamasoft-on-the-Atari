@@ -264,8 +264,9 @@ Expandor motion interpolated between steps. The native player runs KML on eight 
 #### Live Starfield
 
 1. Open **Tools → Starfield** to start a fresh starfield with no bank loaded. To edit an original example, open **Scripts & Examples → DEMO2**, press **Z** for **Sine-wave star trail**, then click **Starfield**.
-2. Drag anywhere on the canvas to place the emitter. **Scatter** gives new stars random starting positions. Under **Motion**, change the X, Y and Z velocities or **Spin**. **Interval** sets the time between automatic emissions in 20 ms ticks.
-3. Under **Colour & trail**, choose the palette range, star dimensions and **Trail length**. A length of **0** shows only the head. **127** keeps about 2.5 seconds of movement at 50 ticks per second. The **Symmetry** dock mirrors each star and its full trail, including stars already on screen. **Stop emission** lets existing stars finish. **Clear stars** removes them immediately. **Follow KML** gives control of the settings back to the running program.
+2. On **Emitter**, choose **Click to place** or **Follow mouse**. In placed mode, drag the center to move it or the edges to resize it. The **Width** and **Height** sliders work in either mode. **Point** collapses the area and **Full canvas** expands it. **Random** scatters new stars across the area, **Sweep** visits a grid row by row, and **Orbit** takes 32 emissions to go around an ellipse. Each star keeps its own trajectory when the emitter moves.
+3. Under **Motion**, change the X, Y and Z velocities or **Spin**. **Interval** sets the time between automatic emissions in 20 ms ticks.
+4. Under **Colour & trail**, choose the palette range, star dimensions and **Trail length**. A length of **0** shows only the head. **127** keeps about 2.5 seconds of movement at 50 ticks per second. The **Symmetry** dock mirrors each star and its full trail, including stars already on screen. **Stop emission** lets existing stars finish. **Clear stars** removes them immediately. **Follow KML** gives control of the settings back to the running program.
 
 #### Video Sequencer (VSEQ)
 

@@ -95,6 +95,8 @@ class Controls : public InstrumentSettings {
     ScopeSlider,
     StarSlider,
     StarOrigin,
+    StarExtent,
+    EmitterSlider,
     WaveDraw,
     WaveSlider
   };
@@ -181,11 +183,17 @@ class Controls : public InstrumentSettings {
   void StarPanel(const SDL_FPoint* press);
   void MoveStarSlider(float x);
   void MoveStarOrigin(float x, float y);
+  void BeginEmitterDrag(float x, float y);
+  void EmitterPanel(const SDL_FPoint* press, float x);
+  SDL_FRect EmitterBox(const StarEmitter& emitter) const;
   bool LiveButton(const SDL_FPoint* press, SDL_FRect box, const char* label, bool active = false,
                   bool enabled = true);
   std::optional<int> LiveSlider(const SDL_FPoint* press, float x, float y, const char* name, int low,
                                 int high, int value, bool edited, Drag drag, int& selected, int index);
-  bool star_appearance_ = false;
+  enum class StarPage { Emitter, Motion, Appearance };
+  StarPage star_page_ = StarPage::Emitter;
+  int emitter_slider_ = 0;
+  SDL_Point extent_edge_{}, extent_start_{}, extent_size_{};
   int star_slider_ = 0;
   void MoveScopeSlider(float x);
   int scope_trace_ = 0, scope_slider_ = 0;

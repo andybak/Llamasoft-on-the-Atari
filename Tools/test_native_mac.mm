@@ -304,11 +304,10 @@ void CheckStarfieldTrails() {
   };
   click(595, 560);  // Tools
   click(815, 106);  // Starfield
-  click(760, 99);   // Colour & trail
+  click(885, 99);   // Colour & trail
   click(885, 137);  // Right edge of Trail length
   Check(player.StarValue(StarParam::Trail) == 127, "live star trail reaches 127 steps");
-  player.SetStarValue(StarParam::OriginX, 20);
-  player.SetStarValue(StarParam::OriginY, 40);
+  player.SetEmitter({{20, 40}});
   player.SetStarValue(StarParam::VelocityX, 1);
   player.SetStarValue(StarParam::VelocityZ, 0);
   player.SetStarValue(StarParam::Spin, 0);
@@ -345,6 +344,96 @@ void CheckStarfieldTrails() {
   player.FollowStarfield();
   player.machine.system[9] = 64;
   Check(player.StarValue(StarParam::Trail) == 64, "KML trail values above seven retain their length");
+}
+
+void CheckStarEmitter() {
+  Controls ui(nullptr);
+  auto& player = ui.scripts;
+  Patterns patterns;
+  Gesture gesture;
+  ui.Resize(960, 600);
+  auto click = [&](float x, float y) {
+    Check(ui.Press(x, y, patterns, gesture, 0, nullptr), "emitter panel click");
+    ui.EndEdit(patterns);
+  };
+  click(595, 560);
+  click(815, 106);
+  click(670, 258);  // Point
+  click(154, 133);  // Quarter of the 616 x 532 canvas
+  Check(player.Emitter().center.x == 80 && player.Emitter().center.y == 50 && !player.Emitter().width,
+        "placed point follows canvas coordinates");
+  click(875, 136);  // Follow mouse
+  ui.Move(308, 266, patterns);
+  ui.Move(850, 140, patterns);
+  Check(player.Emitter().center.x == 160 && player.Emitter().center.y == 100, "hover tracks only on canvas");
+  click(730, 136);  // Click to place
+  ui.Move(160, 100, patterns);
+  Check(player.Emitter().center.x == 160, "placed mode keeps the last followed center");
+  click(760, 258);  // Full canvas
+  Check(player.Emitter().Bounds().w == 320 && player.Emitter().Bounds().h == 200, "full canvas preset");
+  click(743 + 142 * .15f, 202);  // 48-pixel width
+  click(743 + 142 * .10f, 230);  // 20-pixel height
+  auto before = player.Emitter().Bounds();
+  float edge = (before.x + before.w) * 616.f / 320;
+  Check(ui.Press(edge, 266, patterns, gesture, 0, nullptr), "grab emitter edge");
+  ui.Move(edge + 10 * 616.f / 320, 266, patterns);
+  ui.EndEdit(patterns);
+  Check(player.Emitter().width == 68 && player.Emitter().height == 20, "resize emitter from its edge");
+  player.canvas.Resize(320, 200);
+  player.machine.system[16] = 0;
+  player.machine.system[10] = player.machine.system[11] = 15;
+  player.SetStarValue(StarParam::VelocityX, 0);
+  player.SetStarValue(StarParam::VelocityZ, 0);
+  player.SetStarValue(StarParam::Spin, 0);
+  player.Tick(ui, patterns, 0, 0, 0, 0);
+  KmlArgs args{};
+  player.Command(KmlOp::STARFIELD, args, 0);
+  int tick = 0;
+  auto emit = [&] {
+    player.ClearStars();
+    player.Command(KmlOp::ISTAR, args, 0);
+    player.Tick(ui, patterns, .02 * ++tick, 0, 0, 0);
+    player.canvas.BeginEffects();
+    player.DrawEffects(320, 200, 1);
+  };
+  auto lit = [&](int x, int y) { return player.canvas.Peek(x, y) == 15; };
+  player.SetEmitter({{100, 80}, 5, 3});
+  click(812, 167); // Sweep
+  for (int i = 0; i < 16; ++i) {
+    emit();
+    Check(lit(98 + i % 5, 79 + i / 5 % 3), "sweep traverses each row then wraps");
+  }
+  click(903, 167); // Orbit
+  for (int i = 0; i <= 32; ++i) {
+    emit();
+    if (i % 8 == 0) {
+      constexpr SDL_Point cardinal[] = {{102, 80}, {100, 81}, {98, 80}, {100, 79}};
+      auto p = cardinal[i / 8 % 4];
+      Check(lit(p.x, p.y), "orbit quarter turns around the emitter");
+    }
+  }
+  click(726, 167); // Random
+  for (int i = 0; i < 20; ++i) {
+    emit();
+    bool found = false;
+    for (int y = 79; y <= 81; ++y)
+      for (int x = 98; x <= 102; ++x) found |= lit(x, y);
+    Check(found, "random star spawns inside its region");
+  }
+  auto moved = player.Emitter();
+  moved.center = {200, 120};
+  moved.width = moved.height = 0;
+  player.SetEmitter(moved);
+  player.Command(KmlOp::ISTAR, args, 0);
+  player.Tick(ui, patterns, .02 * ++tick, 0, 0, 0);
+  player.canvas.BeginEffects();
+  player.DrawEffects(320, 200, 1);
+  bool previous = false;
+  for (int y = 79; y <= 81; ++y)
+    for (int x = 98; x <= 102; ++x) previous |= lit(x, y);
+  Check(previous && lit(200, 120), "moving the emitter only moves newly born stars");
+  player.FollowStarfield();
+  Check(!player.EmitterEdited() && !player.EmitterFollowsMouse(), "Follow KML releases the live emitter");
 }
 
 void CheckMidi() {
@@ -420,6 +509,7 @@ int main() {
     CheckOscillatorSymmetry();
     CheckWaveMultiplier();
     CheckStarfieldTrails();
+    CheckStarEmitter();
     Check(SDL_Init(SDL_INIT_VIDEO), SDL_GetError());
     auto window = SDL_CreateWindow("Trip-A-Tron test", 800, 600, SDL_WINDOW_HIDDEN);
     Check(window != nullptr, SDL_GetError());
