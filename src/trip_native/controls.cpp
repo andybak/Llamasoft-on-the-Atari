@@ -177,7 +177,7 @@ SDL_FRect Controls::Canvas() const {
 }
 float Controls::PanelWidth() const {
   return panel_ == Panel::Scripts || panel_ == Panel::Scope || panel_ == Panel::Starfield ||
-                 panel_ == Panel::Video || panel_ == Panel::Waves
+                 panel_ == Panel::Video || panel_ == Panel::Waves || panel_ == Panel::DotStyle
              ? 344.f
              : side;
 }
@@ -639,11 +639,40 @@ std::optional<int> Controls::LiveSlider(const SDL_FPoint* press, float x, float 
 }
 
 void Controls::DotShapeButtons(const SDL_FPoint* press, float x, float y, int tool) {
-  const float width = (PanelWidth() - 40) / 3;
-  const char* names[] = {"Square", "Circle", width < 90 ? "Soft" : "Soft circle"};
+  if (LiveButton(press, {x, y, PanelWidth() - 40, 25}, "Dot settings...")) {
+    dot_tool_ = tool;
+    dot_parent_ = panel_;
+    panel_ = Panel::DotStyle;
+  }
+}
+
+void Controls::DotStylePanel(const SDL_FPoint* press) {
+  const float x = width_ - PanelWidth() + 16;
+  constexpr const char* tools[] = {"Decay", "Expandor", "Line pattern", "Sillyscope trace 1",
+                                  "Sillyscope trace 2", "Starfield"};
+  if (LiveButton(press, {x + 236, 48, 76, 25}, "Back")) {
+    panel_ = dot_parent_;
+    return;
+  }
+  if (!press) Text(x, 51, tools[dot_tool_], 14, ink);
+  constexpr const char* names[] = {"Square", "Circle", "Soft circle"};
   for (int i = 0; i < 3; ++i)
-    if (LiveButton(press, {x + width * i, y, width - 4, 25}, names[i], dot_shapes[tool] == DotShape(i)))
-      dot_shapes[tool] = DotShape(i);
+    if (LiveButton(press, {x + 104 * i, 90, 100, 25}, names[i], dot_shapes[dot_tool_] == DotShape(i)))
+      dot_shapes[dot_tool_] = DotShape(i);
+  const bool pixels = dot_tool_ >= 2 && dot_tool_ <= 4;
+  if (auto value = LiveSlider(press, x, 138, pixels ? "Dot size" : "Size scale", 1, 16,
+                              dot_sizes[dot_tool_], false, Drag::DotSlider, dot_slider_, 0))
+    dot_sizes[dot_tool_] = *value;
+  if (dot_shapes[dot_tool_] == DotShape::SoftCircle)
+    if (auto value = LiveSlider(press, x, 180, "Softness", 0, 100, dot_softness[dot_tool_], false,
+                                Drag::DotSlider, dot_slider_, 1))
+      dot_softness[dot_tool_] = *value;
+  if (!press) {
+    Text(x, 224, pixels ? "Size in original ST pixels" : "Scales the existing width and height", 12, muted);
+    const float size = std::min(120.f, 8.f * dot_sizes[dot_tool_]);
+    DrawDot(renderer_, {x + 156 - size / 2, 310 - size / 2, size, size}, palette.colours[15],
+            dot_shapes[dot_tool_], dot_softness[dot_tool_]);
+  }
 }
 
 void Controls::ScopePanel(const SDL_FPoint* press) {
@@ -1768,6 +1797,7 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
        : panel_ == Panel::Timing      ? "Timing"
        : panel_ == Panel::Levels      ? "Levels"
        : panel_ == Panel::Scripts     ? "Scripts & Examples"
+       : panel_ == Panel::DotStyle ? "Dot settings"
        : panel_ == Panel::Tools ? "Tools"
        : panel_ == Panel::Scope       ? "Sillyscope"
        : panel_ == Panel::Starfield   ? "Starfield"
@@ -1839,6 +1869,10 @@ void Controls::DrawPanel(const Patterns& patterns, const Gesture& gesture, const
   }
   if (panel_ == Panel::Scripts) {
     ScriptPanel(left, nullptr, nullptr);
+    return;
+  }
+  if (panel_ == Panel::DotStyle) {
+    DotStylePanel(nullptr);
     return;
   }
   if (panel_ == Panel::Tools) {
@@ -2269,6 +2303,11 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
     ScriptPanel(left, &press, window);
     return true;
   }
+  if (panel_ == Panel::DotStyle) {
+    SDL_FPoint press{x, y};
+    DotStylePanel(&press);
+    return true;
+  }
   if (panel_ == Panel::Files || panel_ == Panel::Tools) {
     SDL_FPoint press{x, y};
     if (panel_ == Panel::Files)
@@ -2427,6 +2466,12 @@ void Controls::Move(float x, float y, Patterns& patterns) {
       !EditorConsumesPointer(x, y)) MoveStarOrigin(x, y);
   if (drag_ == Drag::StarSlider) {
     MoveStarSlider(x);
+    return;
+  }
+  if (drag_ == Drag::DotSlider) {
+    int value = LiveSliderValue(x, width_ - PanelWidth() + 16, dot_slider_ == 0 ? 1 : 0,
+                                dot_slider_ == 0 ? 16 : 100);
+    (dot_slider_ == 0 ? dot_sizes : dot_softness)[dot_tool_] = value;
     return;
   }
   if (drag_ == Drag::ScopeSlider) {

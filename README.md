@@ -250,7 +250,7 @@ Expandor motion interpolated between steps. The native player runs KML on eight 
 
 #### Dot shapes
 
-Choose **Square**, **Circle**, or **Soft circle** in each tool’s panel. Pattern editors place the selector below size or lifetime controls. Sillyscope shows it for the selected trace in **Dots** mode, and Starfield places it on **Colour & trail**. Each tool and each Sillyscope trace keeps its own choice. Soft circles fade to transparency at their edges and blend over the background. Existing width and height controls set the stamp bounds. Unequal dimensions produce ellipses. Shape choices are saved in native patches.
+Open **Dot settings...** in the relevant tool’s panel to choose **Square**, **Circle**, or **Soft circle**. Pattern editors place the button below size or lifetime controls. Sillyscope shows it for the selected trace in **Dots** mode, and Starfield places it on **Colour & trail**. **Dot size** sets the size in original ST pixels for Sillyscope and Line patterns. **Size scale** multiplies existing width and height for Decay, Expandor, and Starfield. **Softness** controls the feathered edge of a Soft circle from 0 (hard) to 100 (fully feathered). Each tool and Sillyscope trace has independent settings, saved in native patches. Unequal width and height produce ellipses.
 
 #### Live Sillyscope
 

@@ -819,10 +819,15 @@ void KmlPlayer::DrawMarks(int w, int h, const std::vector<Mark>& marks, int brus
   float unit = std::min(w / 320.f, h / 200.f);
   bool transformed = fx_ || std::any_of(routed_.begin() + 6, routed_.begin() + 10,
                                         [](int value) { return value != route_off; });
-  for (const auto& m : marks) {
+  for (auto m : marks) {
+    const int tool = int(m.effect);
+    const int size = ui_ ? ui_->dot_sizes[tool] : 1;
+    m.width *= size;
+    m.height *= size;
     int mask = m.source == StrokeSource::Brush ? brush_symmetry : 1;
     auto paint = [&](SDL_FRect rect) {
-      canvas.EffectDot(rect, m.colour, ui_ ? ui_->dot_shapes[int(m.effect)] : DotShape::Square, mask);
+      canvas.EffectDot(rect, m.colour, ui_ ? ui_->dot_shapes[tool] : DotShape::Square, mask,
+                       ui_ ? ui_->dot_softness[tool] : 100);
     };
     if (m.source == StrokeSource::Brush && !transformed) {
       paint(MarkRect(m, w, h, unit));
@@ -1048,6 +1053,7 @@ void KmlPlayer::DrawEffects(int w, int h, int star_symmetry) {
     const auto& t = traces_[index];
     if (ScopeValue(index, ScopeField::Enabled)) {
       const bool laser = ScopeValue(index, ScopeField::Laser) != 0;
+      const int size = ui_ ? ui_->dot_sizes[3 + index] : 1;
       for (const auto& frame : t.frames) {
         std::array<SDL_Point, 8> previous{};
         bool first = true;
@@ -1065,9 +1071,11 @@ void KmlPlayer::DrawEffects(int w, int h, int star_symmetry) {
               }
           } else
             Transform(pt.x, pt.y, [&](SDL_Point p) {
-              canvas.EffectDot({p.x * w / 320.f, p.y * h / 200.f,
-                                std::max(1.f, w / 320.f), std::max(1.f, h / 200.f)}, point.colour,
-                               ui_ ? ui_->dot_shapes[3 + index] : DotShape::Square);
+              canvas.EffectDot({(p.x - (size - 1) / 2.f) * w / 320.f,
+                                (p.y - (size - 1) / 2.f) * h / 200.f,
+                                std::max(1.f, size * w / 320.f), std::max(1.f, size * h / 200.f)}, point.colour,
+                               ui_ ? ui_->dot_shapes[3 + index] : DotShape::Square, 1,
+                               ui_ ? ui_->dot_softness[3 + index] : 100);
             });
           first = false;
         }
@@ -1077,13 +1085,15 @@ void KmlPlayer::DrawEffects(int w, int h, int star_symmetry) {
   // In a scope session the dock edits the plot stages already applied by Transform.
   const int extra_star_copies = UsingScopeSymmetry() ? 1 : star_symmetry;
   for (const auto& star : stars_) {
-    int width = star_edits_[int(StarParam::Width)].value_or(star.width);
-    int height = star_edits_[int(StarParam::Height)].value_or(star.height);
+    const int size = ui_ ? ui_->dot_sizes[5] : 1;
+    int width = size * star_edits_[int(StarParam::Width)].value_or(star.width);
+    int height = size * star_edits_[int(StarParam::Height)].value_or(star.height);
     for (auto pt : star.trail)
       Transform(pt.x, pt.y, [&](SDL_Point p) {
         canvas.EffectDot({p.x * w / 320.f, p.y * h / 200.f, std::max(1.f, width * w / 320.f),
                           std::max(1.f, height * h / 200.f)}, star.colour,
-                         ui_ ? ui_->dot_shapes[5] : DotShape::Square, extra_star_copies);
+                         ui_ ? ui_->dot_shapes[5] : DotShape::Square, extra_star_copies,
+                         ui_ ? ui_->dot_softness[5] : 100);
       });
   }
   if (cursors_[1][0] && cursors_[1][1]) {

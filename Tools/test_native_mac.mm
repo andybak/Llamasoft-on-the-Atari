@@ -315,6 +315,14 @@ void CheckDotShapes() {
   Check(pixels[9 * 20 + 9].r > pixels[9 * 20 + 5].r && pixels[9 * 20 + 5].r > 10 &&
             pixels[4 * 20 + 4].r == 10,
         "soft circle fades in opacity toward its edge");
+  const auto faded_edge = pixels[9 * 20 + 5].r;
+  canvas.BeginEffects();
+  canvas.EffectDot({4, 4, 12, 12}, 1, DotShape::SoftCircle, 1, 0);
+  render();
+  Check(pixels[9 * 20 + 5].r > faded_edge, "softness zero restores a hard circular edge");
+  canvas.BeginEffects();
+  canvas.EffectDot({4, 4, 12, 12}, 1, DotShape::SoftCircle, 1, 100);
+  render();
   auto red = pixels[9 * 20 + 9].r;
   canvas.EffectDot({4, 4, 12, 12}, 2, DotShape::SoftCircle);
   render();
@@ -342,14 +350,21 @@ void CheckDotShapes() {
   click(595, 560); // Tools
   click(815, 110); // Starfield
   click(890, 99);  // Colour & trail
-  click(880, 420); // Soft circle
+  click(880, 420); // Starfield dot settings
+  click(880, 105); // Soft circle
+  click(800, 149); // Size scale
+  click(745, 190); // Hard edge
   Check(ui.dot_shapes[5] == DotShape::SoftCircle && ui.dot_shapes[3] == DotShape::Square,
         "GUI changes the chosen tool independently");
+  Check(ui.dot_sizes[5] > 1 && ui.dot_softness[5] < 5 && ui.dot_sizes[3] == 1,
+        "size and softness controls remain independent between tools");
   click(595, 560); // Tools
   click(815, 66);  // Sillyscope
   ui.scripts.SetScopeValue(0, ScopeField::Laser, 1);
   click(900, 65);  // Switch to Dots
-  click(880, 445); // Soft circle for trace 1
+  click(880, 445); // Trace 1 dot settings
+  click(880, 105); // Soft circle for trace 1
+  click(900, 149); // Increase dot size
   Check(ui.dot_shapes[3] == DotShape::SoftCircle && ui.dot_shapes[4] == DotShape::Square,
         "Sillyscope shape choice belongs to its selected trace");
   Patterns patterns, restored;
@@ -359,11 +374,19 @@ void CheckDotShapes() {
   auto path = std::filesystem::temp_directory_path() /
               ("trip-dot-shapes-" + std::to_string(SDL_GetPerformanceCounter()) + ".tripatch");
   Check(SavePatch(path, ui, patterns, phases), "save independent dot shapes");
-  Check(LoadPatch(path, loaded, restored, restored_phases) && loaded.dot_shapes == ui.dot_shapes,
-        "patch restores all six independent shape choices");
+  Check(LoadPatch(path, loaded, restored, restored_phases) && loaded.dot_shapes == ui.dot_shapes &&
+            loaded.dot_sizes == ui.dot_sizes && loaded.dot_softness == ui.dot_softness,
+        "patch restores independent shapes, sizes and softness");
   std::ifstream file(path);
   std::string contents((std::istreambuf_iterator<char>(file)), {});
   file.close();
+  contents.replace(0, std::string("Trip-A-Tron 12").size(), "Trip-A-Tron 11");
+  for (int i = 0; i < 2; ++i) contents.resize(contents.find_last_of('\n', contents.size() - 2) + 1);
+  { std::ofstream old(path); old << contents; }
+  Check(LoadPatch(path, loaded, restored, restored_phases) && loaded.dot_shapes == ui.dot_shapes &&
+            loaded.dot_sizes == std::array<int, 6>{1, 1, 1, 1, 1, 1} &&
+            loaded.dot_softness == std::array<int, 6>{100, 100, 100, 100, 100, 100},
+        "shape-only patches retain default size and softness");
   contents.replace(0, std::string("Trip-A-Tron 11").size(), "Trip-A-Tron 10");
   contents.resize(contents.find_last_of('\n', contents.size() - 2) + 1);
   { std::ofstream old(path); old << contents; }
@@ -440,6 +463,11 @@ void CheckScopeScan() {
   Check(player.canvas.Peek(160, 100) == 15 && player.canvas.Peek(159, 100) == 0 &&
             player.canvas.Peek(161, 100) == 0 && player.canvas.Peek(160, 101) == 0,
         "scope dots cover their original ST pixel on a larger canvas");
+  ui.dot_sizes[3] = 5;
+  player.canvas.BeginEffects();
+  player.DrawEffects(960, 600, 1);
+  Check(player.canvas.Peek(158, 100) == 15 && player.canvas.Peek(162, 100) == 15 &&
+            player.canvas.Peek(163, 100) == 0, "scope dot size grows around its original centre");
 }
 
 void CheckScopeSymmetry() {

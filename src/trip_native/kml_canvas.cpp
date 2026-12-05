@@ -157,7 +157,7 @@ SDL_Color KmlCanvas::BlendColour(const Blend& blend, SDL_Color background,
           Uint8(std::clamp(std::round(g), 0.f, 255.f)),
           Uint8(std::clamp(std::round(b), 0.f, 255.f)), 255};
 }
-void KmlCanvas::EffectDot(SDL_FRect rect, int colour, DotShape shape, int mask) {
+void KmlCanvas::EffectDot(SDL_FRect rect, int colour, DotShape shape, int mask, float softness) {
   std::array<SDL_FRect, 8> copies;
   int count = SymmetryCopies(rect, width_, height_, mask, copies);
   for (int i = 0; i < count; ++i) {
@@ -182,7 +182,7 @@ void KmlCanvas::EffectDot(SDL_FRect rect, int colour, DotShape shape, int mask) 
       // Keep an indexed representation for PEEK and the original 16-colour frame formats.
       Span(effects_, y, x, x, 1 + (colour & 15));
       soft_pixels_[{x, y}] = blend;
-    });
+    }, softness);
   }
   dirty_ = true;
 }

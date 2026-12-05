@@ -20,7 +20,7 @@ class KmlCanvas {
   void BeginEffects();
   void EffectRect(float x, float y, float w, float h, int colour);
   void SymmetricEffectRect(SDL_FRect rect, int colour, int mask);
-  void EffectDot(SDL_FRect rect, int colour, DotShape shape, int mask = 1);
+  void EffectDot(SDL_FRect rect, int colour, DotShape shape, int mask = 1, float softness = 100);
   void EffectLine(float x, float y, float u, float v, int colour);
   void Snapshot(int destination, bool merge);
   void Slice(const KmlArgs& v);
