@@ -292,6 +292,93 @@ void CheckWaveMultiplier() {
   Check(player.Clock(2).multiplier == 10 && player.Clock(2).phase == 0, "independent wave clocks");
 }
 
+void CheckScopeSymmetry() {
+  using enum KmlOp;
+  Controls ui(nullptr);
+  Patterns patterns;
+  Gesture gesture;
+  ui.Resize(960, 600);
+  auto& player = ui.scripts;
+  auto click = [&](float x, float y) {
+    Check(ui.Press(x, y, patterns, gesture, 0, nullptr), "scope symmetry control");
+    ui.EndEdit(patterns);
+  };
+  auto command = [&](KmlOp op, KmlArgs args) {
+    player.Command(op, args, 0);
+    return args;
+  };
+  auto render = [&] {
+    player.canvas.BeginEffects();
+    player.DrawEffects(320, 200, ui.ActiveSymmetry());
+  };
+  auto lit = [&](int x, int y) { return player.canvas.Peek(x, y) == 15; };
+  click(595, 560);  // Tools
+  click(815, 66);   // Sillyscope
+  player.canvas.Resize(320, 200);
+  command(XAMPLITUDE, {1, -1, 0});
+  command(YAMPLITUDE, {1, -1, 0});
+  command(XCENTRE, {1, -1, -110});
+  command(YCENTRE, {1, -1, -30});
+  player.Tick(ui, patterns, 0, 160, 100, 0);
+  command(XCENTRE, {1, -1, -100});
+  player.Tick(ui, patterns, .02, 160, 100, 0);
+  render();
+  Check(lit(55, 70) && lit(264, 70) && lit(55, 129) && lit(264, 129),
+        "new scope inherits four-way dock mask");
+
+  command(SYM, {0, 2});     // Horizontal copy only.
+  command(SYM, {1, 8});     // Vertical copy only (Atari node 3).
+  command(FXENABLE, {32});  // Pre off, post on.
+  render();
+  Check(lit(264, 70) && !lit(55, 70) && !lit(264, 129), "laser keeps raw pre nodes and skips post");
+  command(LASER, {1, 0});
+  render();
+  Check(lit(50, 129) && !lit(50, 70) && !lit(269, 129) && !lit(55, 129), "dots bypass pre and follow post");
+  command(FXENABLE, {33});
+  render();
+  Check(lit(269, 129) && !lit(50, 129) && !lit(269, 70), "dots pass through both enabled stages");
+
+  click(310, 575);  // Dock bypass of the KML pre stage.
+  Check(command(FXSTATE, {})[0] == 32 && command(PSTATE, {})[0] == 2, "dock bypass preserves mask and post");
+  click(399, 545);  // Symmetry Edit.
+  click(750, 335);  // Quarter-turn preset, while bypassed.
+  Check(command(FXSTATE, {})[0] == 32 && command(PSTATE, {})[0] == SwapSymmetryOrder(0x69),
+        "editing selected nodes leaves pre bypassed");
+  click(817, 57);  // Post-sym
+  click(890, 57);  // Disable post.
+  render();
+  Check(lit(50, 70) && !lit(269, 70) && !lit(50, 129), "live post switch affects dots");
+  ui.UndoRedo(patterns, false);
+  Check(command(FXSTATE, {})[0] == 32 && command(PSTATE, {})[1] == 8, "undo restores the post stage");
+  command(SYM, {0, 0});
+  command(LASER, {1, 1});
+  render();
+  Check(!lit(55, 70) && !lit(264, 70), "empty pre selection suppresses even a bypassed laser");
+  command(SYM, {0, 16});  // Diagonal only; (55,70) becomes (130,-5), offscreen.
+  command(XCENTRE, {1, -1, -60});
+  player.Tick(ui, patterns, .04, 160, 100, 0);
+  command(XCENTRE, {1, -1, -50});
+  player.Tick(ui, patterns, .06, 160, 100, 0);
+  command(FXENABLE, {36});  // Cube and post cannot intercept the laser.
+  render();
+  Check(lit(130, 45) && !lit(105, 70) && !lit(130, 154), "diagonal laser uses pre geometry alone");
+
+  // A star drawn alongside the scope shares the plot stage. Applying the same
+  // single reflection a second time would put it back at its original position.
+  command(SYM, {0, 2});
+  command(FXENABLE, {0});
+  click(750, 57);  // Pre-sym
+  click(890, 57);  // Enable the horizontal copy for both effects.
+  player.SetEmitter({{20, 40}});
+  player.SetStarValue(StarParam::Interval, 1);
+  player.machine.system[10] = player.machine.system[11] = 15;
+  player.machine.system[16] = 0;
+  player.SetStarEmission(true);
+  player.Tick(ui, patterns, .08, 160, 100, 0);
+  render();
+  Check(lit(299, 40) && !lit(20, 40), "a star shares the scope's pre-symmetry exactly once");
+}
+
 void CheckStarfieldTrails() {
   Controls ui(nullptr);
   auto& player = ui.scripts;
@@ -558,6 +645,7 @@ int main() {
     CheckDemoClockDefaults();
     CheckOscillatorSymmetry();
     CheckWaveMultiplier();
+    CheckScopeSymmetry();
     CheckStarfieldTrails();
     CheckStarEmitter();
     CheckStarSpin();

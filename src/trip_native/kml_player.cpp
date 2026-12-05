@@ -218,6 +218,8 @@ bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const st
       if (origin == BankOrigin::New) SetClockMultiplier(wave, 10);
     }
   }
+  scope_symmetry_in_use_ = false;
+  seed_scope_symmetry_ = origin == BankOrigin::New;
   fx_ = 0;
   sym_[0] = sym_[1] = 1;
   cursors_[0][0] = cursors_[0][1] = 1;
@@ -397,10 +399,24 @@ void KmlPlayer::FollowStarfield() {
   emission_step_ = 0;
   star_edits_ = {};
 }
-bool KmlPlayer::OpenScope() {
-  if (!name.empty()) return true;
-  if (!LoadEmptyBank()) return false;
-  traces_[0].on = traces_[0].laser = 1;
+SymmetryStage KmlPlayer::PlotSymmetry(bool post) const {
+  return {SwapSymmetryOrder(sym_[post]), (fx_ & (post ? 32 : 1)) != 0};
+}
+
+void KmlPlayer::SetPlotSymmetry(bool post, SymmetryStage stage) {
+  const int bit = post ? 32 : 1;
+  sym_[post] = SwapSymmetryOrder(stage.mask);
+  fx_ = (fx_ & ~bit) | (stage.enabled ? bit : 0);
+  if (!post) seed_scope_symmetry_ = false;
+}
+
+bool KmlPlayer::OpenScope(SymmetryStage live) {
+  if (name.empty()) {
+    if (!LoadEmptyBank()) return false;
+    traces_[0].on = traces_[0].laser = 1;
+  }
+  if (seed_scope_symmetry_) SetPlotSymmetry(false, live);
+  scope_symmetry_in_use_ = true;
   return true;
 }
 
@@ -621,7 +637,12 @@ bool KmlPlayer::ScopeEdited(int trace, ScopeField field) const {
 }
 void KmlPlayer::SetScopeValue(int trace, ScopeField field, int value) {
   traces_[trace].edits[int(field)] = value;
-  if (field == ScopeField::Enabled && !value) traces_[trace].points.clear();
+  if (field == ScopeField::Enabled) {
+    if (value)
+      scope_symmetry_in_use_ = true;
+    else
+      traces_[trace].points.clear();
+  }
 }
 void KmlPlayer::FollowScope(int trace) {
   auto& t = traces_[trace];
@@ -629,6 +650,7 @@ void KmlPlayer::FollowScope(int trace) {
   if (!t.on) t.points.clear();
 }
 void KmlPlayer::Unload() {
+  scope_symmetry_in_use_ = false;
   ++bank_revision_;
   Stop();
   machine.bank = {};
@@ -711,23 +733,24 @@ void KmlPlayer::Tick(Controls& ui, Patterns& patterns, double time, int x, int y
   Effects();
   ++ticks_;
 }
+static SDL_Point PlotSymmetryCopy(int x, int y, int i) {
+  if (i & 4) {
+    std::swap(x, y);
+    x += 60;
+    y -= 60;
+  }
+  return SDL_Point{((i ^ (i >> 1)) & 1) ? 319 - x : x, (i & 2) ? 199 - y : y};
+}
+
 template <class Draw>
 void KmlPlayer::Transform(int x, int y, Draw draw) const {
-  auto copy = [](int x, int y, int i) {
-    if (i & 4) {
-      std::swap(x, y);
-      x += 60;
-      y -= 60;
-    }
-    return SDL_Point{((i ^ (i >> 1)) & 1) ? 319 - x : x, (i & 2) ? 199 - y : y};
-  };
   if (routed_[6] != 0x2323) x = x * routed_[6] / 319;
   if (routed_[7] != 0x2323) y = y * routed_[7] / 199;
   if (routed_[8] != 0x2323) x += routed_[8];
   if (routed_[9] != 0x2323) y += routed_[9];
   for (int i = 0; i < 8; ++i)
     if (((fx_ & 1) ? sym_[0] : 1) & (1 << i)) {
-      auto p = copy(x, y, i);
+      auto p = PlotSymmetryCopy(x, y, i);
       if ((fx_ & 2) && p.x >= 0 && p.x < 320 && p.y >= 0 && p.y < 200) {
         auto it = maps_[map_].find(p.y * 320 + p.x);
         if (it != maps_[map_].end()) p = it->second;
@@ -736,7 +759,7 @@ void KmlPlayer::Transform(int x, int y, Draw draw) const {
       auto post = [&](int x, int y) {
         for (int j = 0; j < 8; ++j)
           if (((fx_ & 32) ? sym_[1] : 1) & (1 << j)) {
-            auto q = copy(x, y, j);
+            auto q = PlotSymmetryCopy(x, y, j);
             draw(q);
           }
       };
@@ -1011,11 +1034,10 @@ void KmlPlayer::DrawEffects(int w, int h, int star_symmetry) {
       bool first = true;
       for (auto pt : t.points) {
         if (laser) {
-          int mask = (fx_ & 1) ? sym_[0] : 1;
+          // Atari Line-A lasers always use the selected pre-symmetry nodes, even in bypass.
           for (int i = 0; i < 8; ++i)
-            if (mask & (1 << i)) {
-              auto q = SymmetryCopy({float(pt.x), float(pt.y), 1, 1}, 320, 200,
-                                    (i & ~3) | ((i ^ (i >> 1)) & 1) | (i & 2));
+            if (sym_[0] & (1 << i)) {
+              auto q = PlotSymmetryCopy(pt.x, pt.y, i);
               SDL_Point p{int(q.x * w / 320.f), int(q.y * h / 200.f)};
               if (!first) canvas.EffectLine(previous[i].x, previous[i].y, p.x, p.y, colour);
               previous[i] = p;
@@ -1028,13 +1050,15 @@ void KmlPlayer::DrawEffects(int w, int h, int star_symmetry) {
       }
     }
   }
+  // In a scope session the dock edits the plot stages already applied by Transform.
+  const int extra_star_copies = UsingScopeSymmetry() ? 1 : star_symmetry;
   for (const auto& star : stars_) {
     int width = star_edits_[int(StarParam::Width)].value_or(star.width);
     int height = star_edits_[int(StarParam::Height)].value_or(star.height);
     for (auto pt : star.trail)
       Transform(pt.x, pt.y, [&](SDL_Point p) {
         canvas.SymmetricEffectRect({p.x * w / 320.f, p.y * h / 200.f, std::max(1.f, width * w / 320.f),
-                                    std::max(1.f, height * h / 200.f)}, star.colour, star_symmetry);
+                                    std::max(1.f, height * h / 200.f)}, star.colour, extra_star_copies);
       });
   }
   if (cursors_[1][0] && cursors_[1][1]) {
@@ -1097,12 +1121,14 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
       cursors_[1][2] = c & 1;
       break;
     case FXENABLE:
+      seed_scope_symmetry_ = false;
       fx_ = a & 63;
       break;
     case FXSTATE:
       v[0] = fx_;
       return 1;
     case SYM:
+      if (!(a & 1)) seed_scope_symmetry_ = false;
       sym_[a & 1] = b & 255;
       break;
     case PSTATE:
@@ -1110,6 +1136,7 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
       v[1] = sym_[1];
       return 3;
     case FULL_WHAMMY:
+      seed_scope_symmetry_ = false;
       sym_[0] = sym_[1] = 255;
       fx_ = 37;
       break;
@@ -1130,6 +1157,10 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
       for (int i = 0; i < 2; ++i)
         if (v[i] >= 0) {
           traces_[i].on = v[i] & 1;
+          if (traces_[i].on) {
+            scope_symmetry_in_use_ = true;
+            seed_scope_symmetry_ = false;
+          }
           if (!ScopeValue(i, ScopeField::Enabled)) traces_[i].points.clear();
         }
       break;

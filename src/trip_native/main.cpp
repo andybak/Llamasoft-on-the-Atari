@@ -158,7 +158,7 @@ int Perform(SDL_Window* window, SDL_Renderer* renderer) {
               controls.StepSlot(patterns, event.key.key == SDLK_RIGHTBRACKET ? 1 : -1);
               break;
             case SDLK_M:
-              controls.mirror = !controls.mirror;
+              controls.ToggleSymmetry();
               break;
             case SDLK_C:
               controls.cycle = !controls.cycle;

@@ -237,7 +237,7 @@ void Controls::BeginEdit(const Patterns& patterns) {
 void Controls::EndEdit(const Patterns& patterns) {
   Release();
   if (!before_edit_) return;
-  if (before_edit_->patterns != patterns || before_edit_->settings != *this) {
+  if (before_edit_->patterns != patterns || before_edit_->settings != *this || before_edit_->plot_edit) {
     if (undo_.size() == 64) undo_.pop_front();
     undo_.push_back(std::move(*before_edit_));
     redo_.clear();
@@ -268,6 +268,10 @@ void Controls::UndoRedo(Patterns& patterns, bool redo) {
   if (from.empty()) return;
   auto& to = redo ? undo_ : redo_;
   to.push_back({patterns, *this, level_, point_, decay_cell_});
+  if (auto edit = from.back().plot_edit; edit && edit->bank == scripts.BankRevision()) {
+    to.back().plot_edit = PlotSymmetryEdit{edit->bank, edit->post, scripts.PlotSymmetry(edit->post)};
+    scripts.SetPlotSymmetry(edit->post, edit->previous);
+  }
   static_cast<PatternDefinitions&>(patterns) = std::move(from.back().patterns);
   static_cast<InstrumentSettings&>(*this) = std::move(from.back().settings);
   level_ = from.back().level;
@@ -358,6 +362,8 @@ void Controls::FinishPatch(Patterns& patterns, PalettePhases& phases) {
   bool ok = saving_ ? SavePatch(selection.path, *this, patterns, phases)
                     : LoadPatch(selection.path, *this, patterns, phases);
   if (ok) {
+    if (!saving_ && scripts.UsingScopeSymmetry() && !HasExtension(selection.path, ".pat"))
+      scripts.SetPlotSymmetry(false, {symmetry_mask, mirror});
     patch_path_ = std::move(selection.path);
     if (HasExtension(patch_path_, ".pat")) patch_path_.replace_extension(".tripatch");
   }
@@ -586,7 +592,7 @@ int LiveSliderValue(float x, float left, int low, int high) {
 }  // namespace
 
 void Controls::OpenScope() {
-  if (!scripts.OpenScope()) {
+  if (!scripts.OpenScope({symmetry_mask, mirror})) {
     panel_ = Panel::Scripts;
     return;
   }
@@ -1441,16 +1447,48 @@ void Controls::DrawTimingPanel(const Gesture& gesture) {
   Text(x, 330, "Press B to switch modes.", 13, muted);
 }
 
+bool Controls::EditingPostSymmetry() const { return panel_ == Panel::Symmetry && post_symmetry_; }
+
+SymmetryStage Controls::DockSymmetry() const {
+  return scripts.UsingScopeSymmetry() ? scripts.PlotSymmetry(EditingPostSymmetry())
+                                      : SymmetryStage{symmetry_mask, mirror};
+}
+
+void Controls::SetDockSymmetry(SymmetryStage stage) {
+  bool post = scripts.UsingScopeSymmetry() && EditingPostSymmetry();
+  if (scripts.UsingScopeSymmetry()) {
+    auto previous = scripts.PlotSymmetry(post);
+    if (before_edit_ && previous != stage)
+      before_edit_->plot_edit = PlotSymmetryEdit{scripts.BankRevision(), post, previous};
+    scripts.SetPlotSymmetry(post, stage);
+  }
+  if (!post) {
+    symmetry_mask = stage.mask;
+    mirror = stage.enabled;
+  }
+}
+
+void Controls::ToggleSymmetry() {
+  auto stage = DockSymmetry();
+  SetDockSymmetry({stage.mask, !stage.enabled});
+}
+
 void Controls::DrawSymmetryPanel() {
   const float x = width_ - side + 20;
-  Text(x, 50, "Click a point to toggle its copy", 14, ink);
+  const auto stage = DockSymmetry();
+  if (scripts.UsingScopeSymmetry()) {
+    LiveButton(nullptr, {x, 47, 65, 24}, "Pre-sym", !post_symmetry_);
+    LiveButton(nullptr, {x + 69, 47, 76, 24}, "Post-sym", post_symmetry_);
+    LiveButton(nullptr, {x + 152, 47, 56, 24}, stage.enabled ? "On" : "Off", stage.enabled);
+  } else
+    Text(x, 50, "Click a point to toggle its copy", 14, ink);
   Fill({x, 79, 208, 146}, field);
   Line(x + 104, 79, x + 104, 225, edge);
   Line(x, 152, x + 208, 152, edge);
   for (int i = 0; i < 8; ++i) {
     auto rect = SymmetryTarget(x, i);
-    const bool selected = symmetry_mask & (1 << i);
-    Dot(renderer_, rect.x + 12, rect.y + 12, 7, selected ? (mirror ? accent : muted) : edge);
+    const bool selected = stage.mask & (1 << i);
+    Dot(renderer_, rect.x + 12, rect.y + 12, 7, selected ? (stage.enabled ? accent : muted) : edge);
     if (!selected) Dot(renderer_, rect.x + 12, rect.y + 12, 4, field);
     if (i == 0) {
       Colour(renderer_, muted);
@@ -1460,7 +1498,8 @@ void Controls::DrawSymmetryPanel() {
   Text(x, 229, "Square marks the pointer", 13, muted);
   for (int i = 0; i < int(symmetry_presets.size()); ++i) {
     const auto rect = PresetButton(x, i);
-    const bool selected = mirror && symmetry_presets[i].mask == symmetry_mask;
+    const bool selected =
+        symmetry_presets[i].mask == stage.mask && (stage.enabled || scripts.UsingScopeSymmetry());
     Fill(rect, selected ? edge : dock_bg);
     Text(rect.x + 6, rect.y + 5, symmetry_presets[i].name, 14, selected ? accent : ink);
   }
@@ -1468,17 +1507,31 @@ void Controls::DrawSymmetryPanel() {
 
 void Controls::PressSymmetryPanel(float x, float y) {
   const float start = width_ - side + 20;
+  const auto stage = DockSymmetry();
+  if (scripts.UsingScopeSymmetry()) {
+    if (Inside(x, y, {start, 47, 65, 24})) {
+      post_symmetry_ = false;
+      return;
+    }
+    if (Inside(x, y, {start + 69, 47, 76, 24})) {
+      post_symmetry_ = true;
+      return;
+    }
+    if (Inside(x, y, {start + 152, 47, 56, 24})) {
+      ToggleSymmetry();
+      return;
+    }
+  }
+  bool enabled = !scripts.UsingScopeSymmetry() || stage.enabled;
   for (int i = 0; i < 8; ++i) {
     if (Inside(x, y, SymmetryTarget(start, i))) {
-      symmetry_mask ^= 1 << i;
-      mirror = true;
+      SetDockSymmetry({stage.mask ^ (1 << i), enabled});
       return;
     }
   }
   for (int i = 0; i < int(symmetry_presets.size()); ++i) {
     if (Inside(x, y, PresetButton(start, i))) {
-      symmetry_mask = symmetry_presets[i].mask;
-      mirror = true;
+      SetDockSymmetry({symmetry_presets[i].mask, enabled});
       return;
     }
   }
@@ -2048,7 +2101,8 @@ void Controls::Draw(const Patterns& patterns, const Gesture& gesture, const Pale
       const float sw = (b.w - 26) / 15;
       for (int j = 0; j < 15; ++j) Fill({x + j * sw, y + 34, sw + .4f, 12}, shown[j + 1]);
     } else {
-      const char* value = i == Mirror   ? (mirror ? SymmetryName(symmetry_mask) : "Off")
+      const auto stage = DockSymmetry();
+      const char* value = i == Mirror   ? (stage.enabled ? SymmetryName(stage.mask) : "Off")
                           : i == Screen ? (fullscreen ? "Windowed" : "Fullscreen")
                                         : (gesture.Recording() ? "Recording"
                                            : gesture.Looping() ? "Stop loop"
@@ -2102,10 +2156,11 @@ bool Controls::Press(float x, float y, Patterns& patterns, Gesture& gesture, dou
         panel_ = panel_ == Panel::Palette ? Panel::None : Panel::Palette;
         break;
       case Mirror:
-        if (Inside(x, y, {b.x + b.w - 40, b.y, 40, 27}))
+        if (Inside(x, y, {b.x + b.w - 40, b.y, 40, 27})) {
+          post_symmetry_ = false;
           panel_ = panel_ == Panel::Symmetry ? Panel::None : Panel::Symmetry;
-        else
-          mirror = !mirror;
+        } else
+          ToggleSymmetry();
         break;
       case Loop:
         if (Inside(x, y, {b.x + b.w - 55, b.y, 55, 27}))

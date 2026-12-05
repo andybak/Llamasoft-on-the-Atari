@@ -41,6 +41,7 @@ class Controls : public InstrumentSettings {
   void StepSlot(Patterns& patterns, int step);
   void ToggleUI();
   void ToggleTiming();
+  void ToggleSymmetry();
   SDL_FRect Canvas() const;
   bool EditingStars() const { return visible_ && panel_ == Panel::Starfield; }
   bool CaptureVideo();
@@ -53,11 +54,17 @@ class Controls : public InstrumentSettings {
   void UndoRedo(Patterns& patterns, bool redo);
 
  private:
+  struct PlotSymmetryEdit {
+    unsigned bank;
+    bool post;
+    SymmetryStage previous;
+  };
   struct EditState {
     PatternDefinitions patterns;
     InstrumentSettings settings;
     int level, point;
     SDL_Point decay_cell;
+    std::optional<PlotSymmetryEdit> plot_edit = std::nullopt;
   };
   std::optional<EditState> before_edit_;
   std::deque<EditState> undo_, redo_;
@@ -114,6 +121,10 @@ class Controls : public InstrumentSettings {
   void DrawSlot(const ExpandorPattern& pattern, SDL_FRect area, const PaletteColours& shown);
   void DrawSlot(const LineDefinition& pattern, SDL_FRect area, const PaletteColours& shown);
   void DrawTimingPanel(const Gesture& gesture);
+  bool post_symmetry_ = false;
+  bool EditingPostSymmetry() const;
+  SymmetryStage DockSymmetry() const;
+  void SetDockSymmetry(SymmetryStage stage);
   void DrawSymmetryPanel();
   void PressSymmetryPanel(float x, float y);
   void DrawRotationTools(const Patterns& patterns);

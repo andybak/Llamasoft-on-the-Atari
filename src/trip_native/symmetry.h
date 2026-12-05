@@ -6,6 +6,17 @@
 namespace trip_native {
 constexpr int kFourWay = 0x0f;
 
+struct SymmetryStage {
+  int mask = 1;
+  bool enabled = false;
+  bool operator==(const SymmetryStage&) const = default;
+};
+
+// Atari orders the lower quadrants clockwise. The dock uses independent X/Y reflection bits.
+constexpr int SwapSymmetryOrder(int mask) {
+  return (mask & 0x33) | ((mask & 0x44) << 1) | ((mask & 0x88) >> 1);
+}
+
 inline SDL_FRect MarkRect(const Mark& mark, float width, float height, float unit) {
   return {mark.centre_x * width + (mark.dx - mark.width / 2) * unit,
           mark.centre_y * height + (mark.dy - mark.height / 2) * unit, mark.width * unit, mark.height * unit};

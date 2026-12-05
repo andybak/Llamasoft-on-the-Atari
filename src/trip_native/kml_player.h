@@ -4,6 +4,7 @@
 #include "kml_midi.h"
 #include <optional>
 #include "pattern.h"
+#include "symmetry.h"
 #include <deque>
 #include <filesystem>
 #include <future>
@@ -67,7 +68,10 @@ class KmlPlayer final : public KmlHost {
   static int KeySlot(SDL_Scancode scan);
   bool LoadFile(const std::filesystem::path& path);
   bool LoadExample(int index);
-  bool OpenScope();
+  bool OpenScope(SymmetryStage live = {});
+  bool UsingScopeSymmetry() const { return scope_symmetry_in_use_; }
+  SymmetryStage PlotSymmetry(bool post) const;
+  void SetPlotSymmetry(bool post, SymmetryStage stage);
   bool OpenWaveforms();
   bool LoadWaveFile(const std::filesystem::path& path);
   bool SaveWaveFile(const std::filesystem::path& path) const;
@@ -212,6 +216,7 @@ class KmlPlayer final : public KmlHost {
   std::array<PaletteColours, 200> palettes_{};
   std::array<PaletteColours, 9> colour_channels_{};
   std::array<bool, 9> channel_on_{};
+  bool seed_scope_symmetry_ = false, scope_symmetry_in_use_ = false;
   int current_palette_ = 0, sym_[2]{1, 1}, fx_ = 0, cube_ = 7;
   int cursors_[2][3]{{1, 1, 0}, {0, 0, 0}};
 
