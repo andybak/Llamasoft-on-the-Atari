@@ -192,6 +192,7 @@ class Controls : public InstrumentSettings {
                                 int high, int value, bool edited, Drag drag, int& selected, int index);
   enum class StarPage { Emitter, Motion, Appearance };
   StarPage star_page_ = StarPage::Emitter;
+  bool full_spin_range_ = false;
   int emitter_slider_ = 0;
   SDL_Point extent_edge_{}, extent_start_{}, extent_size_{};
   int star_slider_ = 0;

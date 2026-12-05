@@ -36,6 +36,11 @@ struct StarEmitter {
   StarSpread spread = StarSpread::Random;
   SDL_Rect Bounds() const;
 };
+struct StarSpin {
+  static constexpr int max_speed = 9000;
+  int degrees_per_second = 0;
+  bool reverse = false;
+};
 struct KmlBinding {
   SDL_Scancode scan;
   int program, channel;
@@ -70,7 +75,9 @@ class KmlPlayer final : public KmlHost {
   static constexpr int max_star_trail = 127;
   int StarValue(StarParam param) const;
   void SetStarValue(StarParam param, int value);
-  bool StarEdited(StarParam param) const { return star_edits_[int(param)].has_value(); }
+  bool StarEdited(StarParam param) const {
+    return star_edits_[int(param)].has_value() || (param == StarParam::Spin && live_spin_.has_value());
+  }
   bool StarEmitting() const { return emission_edit_.value_or(starfield_); }
   void SetStarEmission(bool on) { emission_edit_ = on; }
   void ClearStars() { stars_.clear(); }
@@ -78,6 +85,8 @@ class KmlPlayer final : public KmlHost {
   bool EmitterEdited() const { return emitter_.has_value(); }
   bool EmitterFollowsMouse() const { return emitter_ && emitter_->follow_mouse; }
   void SetEmitter(StarEmitter emitter);
+  StarSpin Spin() const;
+  void SetSpin(StarSpin spin);
   bool HasStarEdits() const;
   void FollowStarfield();
   int ScopeValue(int trace, ScopeField field) const;
@@ -174,7 +183,9 @@ class KmlPlayer final : public KmlHost {
     std::deque<SDL_Point> points;
   };
   struct Star {
-    int x, y, z, angle, width, height, colour, low, high, rate, trailLength, age = 0;
+    int x, y, z;
+    double angle;
+    int width, height, colour, low, high, rate, trailLength, age = 0;
     bool bounce = false, expired = false;
     std::deque<SDL_Point> trail;
     std::optional<SDL_Point> screen_origin;
@@ -191,6 +202,7 @@ class KmlPlayer final : public KmlHost {
   std::array<std::optional<int>, int(StarParam::Height) + 1> star_edits_{};
   std::optional<bool> emission_edit_;
   std::optional<StarEmitter> emitter_;
+  std::optional<StarSpin> live_spin_;
   unsigned emission_step_ = 0;
   std::mt19937 random_{std::random_device{}()};
   bool macro_pending_ = false;

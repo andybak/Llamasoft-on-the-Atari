@@ -17,6 +17,7 @@ constexpr int keyIndex[] = {
 };
 int Word(std::span<const uint8_t> b, size_t p) { return b[p] * 256 + b[p + 1]; }
 constexpr int route_off = 0x2323;
+constexpr double degrees_per_spin_unit = 360.0 / (256 * Gesture::tick);
 int StarTrailLength(int length) { return std::clamp(length, 0, KmlPlayer::max_star_trail); }
 int CursorCoordinate(int mouse, int position, int offset, int extent) {
   int value = (position == route_off ? mouse : position) + (offset == route_off ? 0 : offset);
@@ -327,7 +328,7 @@ bool KmlPlayer::OpenStarfield() {
   if (!LoadEmptyBank()) return false;
   machine.system[int(StarParam::VelocityX)] = 1;
   machine.system[int(StarParam::VelocityZ)] = -18;
-  machine.system[int(StarParam::Spin)] = 2;
+  machine.system[int(StarParam::Spin)] = 0;
   machine.system[int(StarParam::Interval)] = 2;
   SetEmitter({{160, 100}, 64, 40});
   starfield_ = true;
@@ -352,7 +353,17 @@ int KmlPlayer::StarValue(StarParam param) const {
   }
 }
 void KmlPlayer::SetStarValue(StarParam param, int value) {
+  if (param == StarParam::Spin) live_spin_.reset();
   star_edits_[int(param)] = param == StarParam::Trail ? StarTrailLength(value) : value;
+}
+StarSpin KmlPlayer::Spin() const {
+  if (live_spin_) return *live_spin_;
+  int units = ((StarValue(StarParam::Spin) + 128) & 255) - 128;
+  return {int(std::lround(std::abs(units) * degrees_per_spin_unit)), units < 0};
+}
+void KmlPlayer::SetSpin(StarSpin spin) {
+  spin.degrees_per_second = std::clamp(spin.degrees_per_second, 0, StarSpin::max_speed);
+  live_spin_ = spin;
 }
 SDL_Rect StarEmitter::Bounds() const {
   int w = std::clamp(width, 1, 320), h = std::clamp(height, 1, 200);
@@ -376,12 +387,13 @@ void KmlPlayer::SetEmitter(StarEmitter emitter) {
   emitter_ = emitter;
 }
 bool KmlPlayer::HasStarEdits() const {
-  return emitter_.has_value() || emission_edit_.has_value() ||
+  return live_spin_.has_value() || emitter_.has_value() || emission_edit_.has_value() ||
          std::any_of(star_edits_.begin(), star_edits_.end(), [](auto value) { return value.has_value(); });
 }
 void KmlPlayer::FollowStarfield() {
   emission_edit_.reset();
   emitter_.reset();
+  live_spin_.reset();
   emission_step_ = 0;
   star_edits_ = {};
 }
@@ -913,10 +925,14 @@ void KmlPlayer::Effects() {
   auto& s = machine.system;
   if (StarEmitting() && ticks_ % std::max(1, StarValue(StarParam::Interval)) == 0) AddStar();
   const int vx = StarValue(StarParam::VelocityX), vy = StarValue(StarParam::VelocityY),
-            vz = StarValue(StarParam::VelocityZ), spin = StarValue(StarParam::Spin);
-  auto rotate = [](int& x, int& y, int cx, int cy, int angle) {
-    if (!(angle & 255)) return;
-    double theta = (angle & 255) * std::numbers::pi / 128;
+            vz = StarValue(StarParam::VelocityZ);
+  double spin = StarValue(StarParam::Spin);
+  if (live_spin_) spin = (live_spin_->reverse ? -1 : 1) * live_spin_->degrees_per_second / degrees_per_spin_unit;
+  auto rotate = [](int& x, int& y, int cx, int cy, double angle) {
+    angle = std::fmod(angle, 256.);
+    if (angle == 0) return;
+    if (angle < 0) angle += 256;
+    double theta = angle * std::numbers::pi / 128;
     int sn = int(std::sin(theta) * 16384), cs = int(std::cos(theta) * 16384), dx = x - cx, dy = y - cy;
     x = cx + ((dx * cs) >> 14) - ((dy * sn) >> 14);
     y = cy + ((dy * cs) >> 14) + ((dx * sn) >> 14);
@@ -952,7 +968,7 @@ void KmlPlayer::Effects() {
       star.x = int16_t(star.x + vx);
       star.y = int16_t(star.y + vy);
       star.z = int16_t(star.z + vz);
-      star.angle = (star.angle + spin) & 255;
+      star.angle = std::fmod(star.angle + spin, 256.);
       star.expired |= star.z < 0 || star.z > s[19];
       int low = star_edits_[int(StarParam::FirstColour)].value_or(star.low);
       int high = star_edits_[int(StarParam::LastColour)].value_or(star.high);

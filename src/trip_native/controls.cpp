@@ -564,7 +564,7 @@ struct StarSlider {
 constexpr StarSlider star_sliders[] = {
     {StarParam::Interval, "Interval", 1, 50},      {StarParam::VelocityX, "X velocity", -64, 64},
     {StarParam::VelocityY, "Y velocity", -64, 64}, {StarParam::VelocityZ, "Z velocity", -256, 256},
-    {StarParam::Spin, "Spin", -128, 127},          {StarParam::Trail, "Trail length", 0, KmlPlayer::max_star_trail},
+    {StarParam::Spin, "Spin deg/s", 0, 360},       {StarParam::Trail, "Trail length", 0, KmlPlayer::max_star_trail},
     {StarParam::Width, "Star width", 1, 8},        {StarParam::Height, "Star height", 1, 8}};
 constexpr float live_track_x = 111, live_track_w = 142;
 enum WaveSlider { Period, Multiplier, Phase, RangeStart, RangeEnd, Constant, Shift, Amplitude };
@@ -1083,7 +1083,10 @@ void Controls::VideoPanel(const SDL_FPoint* press, double now) {
   if (button(230, 299, 78, "Remove")) video_.Remove();
 }
 
-void Controls::OpenStarfield() { panel_ = scripts.OpenStarfield() ? Panel::Starfield : Panel::Scripts; }
+void Controls::OpenStarfield() {
+  panel_ = scripts.OpenStarfield() ? Panel::Starfield : Panel::Scripts;
+  if (scripts.Spin().degrees_per_second > 360) full_spin_range_ = true;
+}
 
 void Controls::MoveStarOrigin(float x, float y) {
   const auto canvas = Canvas();
@@ -1194,6 +1197,13 @@ void Controls::EmitterPanel(const SDL_FPoint* press, float x) {
 
 void Controls::MoveStarSlider(float x) {
   const auto& slider = star_sliders[star_slider_];
+  if (slider.field == StarParam::Spin) {
+    auto spin = scripts.Spin();
+    spin.degrees_per_second = LiveSliderValue(x, width_ - PanelWidth() + 16, 0,
+                                              full_spin_range_ ? StarSpin::max_speed : slider.high);
+    scripts.SetSpin(spin);
+    return;
+  }
   scripts.SetStarValue(slider.field, LiveSliderValue(x, width_ - PanelWidth() + 16, slider.low, slider.high));
 }
 
@@ -1219,6 +1229,24 @@ void Controls::StarPanel(const SDL_FPoint* press) {
   for (int i = first; i < end; ++i) {
     const auto& slider = star_sliders[i];
     float y = 126.f + (i - first) * step;
+    if (slider.field == StarParam::Spin) {
+      auto spin = scripts.Spin();
+      int high = full_spin_range_ ? StarSpin::max_speed : slider.high;
+      if (auto speed = LiveSlider(press, x, y, slider.name, 0, high, spin.degrees_per_second,
+                                  scripts.StarEdited(StarParam::Spin), Drag::StarSlider, star_slider_, i)) {
+        scripts.SetSpin({*speed, spin.reverse});
+        return;
+      }
+      if (LiveButton(press, {x, y + 26, 88, 24}, "Fine 360", !full_spin_range_)) {
+        full_spin_range_ = false;
+        if (spin.degrees_per_second > slider.high) scripts.SetSpin({slider.high, spin.reverse});
+      }
+      if (LiveButton(press, {x + 92, y + 26, 98, 24}, "Full 9000", full_spin_range_))
+        full_spin_range_ = true;
+      if (LiveButton(press, {x + 214, y + 26, 98, 24}, "Reverse", spin.reverse))
+        scripts.SetSpin({spin.degrees_per_second, !spin.reverse});
+      continue;
+    }
     if (auto edit =
             LiveSlider(press, x, y, slider.name, slider.low, slider.high, scripts.StarValue(slider.field),
                        scripts.StarEdited(slider.field), Drag::StarSlider, star_slider_, i)) {

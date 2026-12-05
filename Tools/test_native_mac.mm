@@ -436,6 +436,56 @@ void CheckStarEmitter() {
   Check(!player.EmitterEdited() && !player.EmitterFollowsMouse(), "Follow KML releases the live emitter");
 }
 
+void CheckStarSpin() {
+  Controls ui(nullptr);
+  Patterns patterns;
+  Gesture gesture;
+  auto& player = ui.scripts;
+  ui.Resize(960, 600);
+  auto click = [&](float x, float y) {
+    Check(ui.Press(x, y, patterns, gesture, 0, nullptr), "spin controls");
+    ui.EndEdit(patterns);
+  };
+  click(595, 560);
+  click(815, 106);
+  click(775, 99);  // Motion
+  Check(player.Spin().degrees_per_second == 0, "fresh starfield has zero spin");
+  player.canvas.Resize(320, 200);
+  player.machine.system[3] = player.machine.system[5] = player.machine.system[16] = 0;
+  player.machine.system[10] = player.machine.system[11] = 15;
+  player.Tick(ui, patterns, 0, 0, 0, 0);
+  KmlArgs args{};
+  player.Command(KmlOp::STARFIELD, args, 0);
+  auto run = [&](int ticks) {
+    player.ClearStars();
+    player.SetEmitter({{240, 100}});
+    player.Command(KmlOp::ISTAR, args, 0);
+    for (int i = 0; i <= ticks; ++i) player.Tick(ui, patterns, i * .02, 0, 0, 0);
+    player.canvas.BeginEffects();
+    player.DrawEffects(320, 200, 1);
+  };
+  auto lit = [&](int x, int y) { return player.canvas.Peek(x, y) == 15; };
+  player.machine.system[9] = 0;
+  click(743, 295);
+  run(100);
+  Check(lit(240, 100), "zero spin leaves an off-axis star stationary");
+  click(900, 295);
+  run(50);
+  Check(player.Spin().degrees_per_second == 1 && lit(239, 101), "one degree per second turns a star gently");
+  click(884, 324);
+  run(50);
+  Check(player.Spin().reverse && lit(239, 98), "reverse changes the direction at the same speed");
+  click(769, 324); // Full range
+  click(885, 295);
+  Check(player.Spin().degrees_per_second == 9000, "original maximum spin speed remains reachable");
+  click(672, 324);
+  Check(player.Spin().degrees_per_second == 360 && player.Spin().reverse, "fine range caps speed at one turn per second");
+  player.FollowStarfield();
+  player.machine.system[6] = 1;
+  run(64);
+  Check(!player.StarEdited(StarParam::Spin) && lit(160, 180), "KML still turns a quarter revolution in 64 ticks");
+}
+
 void CheckMidi() {
   MIDIClientRef client{};
   MIDIEndpointRef src{}, dst{};
@@ -510,6 +560,7 @@ int main() {
     CheckWaveMultiplier();
     CheckStarfieldTrails();
     CheckStarEmitter();
+    CheckStarSpin();
     Check(SDL_Init(SDL_INIT_VIDEO), SDL_GetError());
     auto window = SDL_CreateWindow("Trip-A-Tron test", 800, 600, SDL_WINDOW_HIDDEN);
     Check(window != nullptr, SDL_GetError());
