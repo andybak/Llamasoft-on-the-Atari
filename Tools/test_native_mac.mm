@@ -527,6 +527,42 @@ void CheckScopeScan() {
             player.canvas.Peek(163, 100) == 0, "scope dot size grows around its original centre");
 }
 
+void CheckScopeDefaults() {
+  Controls ui(nullptr);
+  Patterns patterns;
+  auto& player = ui.scripts;
+  Check(player.OpenScope(), "open fresh scope defaults");
+  auto phase = player.ScopeModulation(0, 2);
+  Check(player.ScopeValue(0, ScopeField::Enabled) && player.ScopeValue(0, ScopeField::Laser) &&
+            phase.wave == 1 && phase.speed == 1 && phase.amplitude == 128,
+        "fresh scope draws an animated sine-modulated trace");
+  player.Tick(ui, patterns, 0, 160, 100, 0);
+  player.Tick(ui, patterns, .02, 160, 100, 0);
+  Check(player.ScopeValue(0, ScopeField::XPhase) != 0, "fresh scope phase moves without additional clicks");
+  player.SetScopeModulation(0, 2, {-1, 166});
+  player.SetScopeValue(0, ScopeField::Enabled, 0);
+  Check(player.OpenScope() && player.ScopeModulation(0, 2).wave < 1 &&
+            player.ScopeModulation(0, 2).phase == 166 && !player.ScopeValue(0, ScopeField::Enabled),
+        "reopening respects a manually chosen constant and off state");
+  player.Unload();
+  Check(player.OpenWaveforms() && !player.ScopeValue(0, ScopeField::Enabled), "wave editing does not start scope output");
+  Check(player.OpenScope() && player.ScopeValue(0, ScopeField::Enabled) &&
+            player.ScopeModulation(0, 2).wave == 1, "scope starts animated after visiting another fresh tool");
+  player.Unload();
+  Check(player.OpenWaveforms(), "create fresh command fixture");
+  KmlArgs off{0, 0};
+  player.Command(KmlOp::SCOPE, off, 0);
+  Check(player.OpenScope() && !player.ScopeValue(0, ScopeField::Enabled), "KML's explicit scope state takes priority");
+  const auto path = std::filesystem::temp_directory_path() /
+                    ("trip-scope-defaults-" + std::to_string(SDL_GetPerformanceCounter()) + ".kml");
+  std::vector<uint8_t> bank;
+  std::string error;
+  Check(KmlBank{}.Encode(bank, error) && WriteBankFile(path, bank) && player.LoadFile(path), "load imported scope fixture");
+  Check(player.OpenScope() && player.ScopeModulation(0, 2).wave < 1 &&
+            !player.ScopeValue(0, ScopeField::Enabled), "imported KML avoids fresh-instrument defaults");
+  std::filesystem::remove(path);
+}
+
 void CheckScopeModulation() {
   Controls ui(nullptr);
   Patterns patterns;
@@ -942,6 +978,7 @@ int main() {
     CheckWaveMultiplier();
     CheckDotShapes();
     CheckScopeScan();
+    CheckScopeDefaults();
     CheckScopeModulation();
     CheckScopeSymmetry();
     CheckStarfieldTrails();

@@ -226,6 +226,8 @@ bool KmlPlayer::Load(std::span<const uint8_t> bytes, std::string title, const st
   cursors_[1][0] = cursors_[1][1] = cursors_[1][2] = 0;
   maps_ = {};
   traces_ = {};
+  pending_scope_start_ = origin == BankOrigin::New;
+  if (pending_scope_start_) traces_[0].osc[2] = {1, 0, 1, 128};
   ticks_ = 0;
   global_ = map_ = 0;
   for (auto& t : traces_) {
@@ -295,6 +297,7 @@ void KmlPlayer::Trigger(const KmlBinding& binding) {
   machine.Start(binding.program, binding.channel);
 }
 void KmlPlayer::Stop() {
+  pending_scope_start_ = false;
   machine.Stop();
   midi_.Close();
   sequence_running_ = false;
@@ -412,9 +415,10 @@ void KmlPlayer::SetPlotSymmetry(bool post, SymmetryStage stage) {
 }
 
 bool KmlPlayer::OpenScope(SymmetryStage live) {
-  if (name.empty()) {
-    if (!LoadEmptyBank()) return false;
+  if (name.empty() && !LoadEmptyBank()) return false;
+  if (pending_scope_start_) {
     traces_[0].on = traces_[0].laser = 1;
+    pending_scope_start_ = false;
   }
   if (seed_scope_symmetry_) SetPlotSymmetry(false, live);
   scope_symmetry_in_use_ = true;
@@ -1214,6 +1218,7 @@ int KmlPlayer::Command(KmlOp op, KmlArgs& v, int channel) {
     case SCOPE:
       for (int i = 0; i < 2; ++i)
         if (v[i] >= 0) {
+          pending_scope_start_ = false;
           traces_[i].on = v[i] & 1;
           if (traces_[i].on) {
             scope_symmetry_in_use_ = true;

@@ -229,6 +229,7 @@ class KmlPlayer final : public KmlHost {
   std::array<PaletteColours, 9> colour_channels_{};
   std::array<bool, 9> channel_on_{};
   bool seed_scope_symmetry_ = false, scope_symmetry_in_use_ = false;
+  bool pending_scope_start_ = false;
   int current_palette_ = 0, sym_[2]{1, 1}, fx_ = 0, cube_ = 7;
   int cursors_[2][3]{{1, 1, 0}, {0, 0, 0}};
 
