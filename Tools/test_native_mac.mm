@@ -350,6 +350,16 @@ void CheckScopeScan() {
   command(COLOUR, {1, 2, 0, 1, 8});
   tick();
   Check(player.canvas.Peek(160, 120) == 11, "colour oscillator advances once per scan point");
+  command(LASER, {1, 0});
+  command(COLOUR, {1, -1, 15});
+  command(YCENTRE, {1, -1, 0});
+  tick();
+  player.canvas.Resize(960, 600);
+  player.canvas.BeginEffects();
+  player.DrawEffects(960, 600, 1);
+  Check(player.canvas.Peek(160, 100) == 15 && player.canvas.Peek(159, 100) == 0 &&
+            player.canvas.Peek(161, 100) == 0 && player.canvas.Peek(160, 101) == 0,
+        "scope dots cover their original ST pixel on a larger canvas");
 }
 
 void CheckScopeSymmetry() {

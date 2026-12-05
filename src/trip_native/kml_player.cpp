@@ -1063,7 +1063,8 @@ void KmlPlayer::DrawEffects(int w, int h, int star_symmetry) {
               }
           } else
             Transform(pt.x, pt.y, [&](SDL_Point p) {
-              canvas.EffectRect(p.x * w / 320.f, p.y * h / 200.f, 1, 1, point.colour);
+              canvas.EffectRect(p.x * w / 320.f, p.y * h / 200.f,
+                                std::max(1.f, w / 320.f), std::max(1.f, h / 200.f), point.colour);
             });
           first = false;
         }
