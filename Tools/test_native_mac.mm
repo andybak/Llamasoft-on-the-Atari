@@ -826,6 +826,96 @@ void CheckScopeFractionalSpeed() {
         "fine speed editing does not alter other targets");
 }
 
+void CheckScopeFractionalOutput() {
+  Controls ui(nullptr);
+  Patterns patterns;
+  auto& player = ui.scripts;
+  ui.mirror = false;
+  Check(player.OpenScope({1, false}), "open subpixel scope fixture");
+  player.SetPlotSymmetry(false, {1, false});
+  player.SetPlotSymmetry(true, {1, false});
+  player.SetScopeValue(0, ScopeField::Laser, 0);
+  player.SetScopeValue(0, ScopeField::Colour, 15);
+  player.SetScopeValue(0, ScopeField::Trail, 1);
+  player.SetScopeValue(0, ScopeField::XSweep, 0);
+  player.SetScopeValue(0, ScopeField::YSweep, 0);
+  player.SetScopeValue(0, ScopeField::XPhase, 0);
+  player.SetScopeValue(0, ScopeField::YPhase, 0);
+  player.SetScopeValue(0, ScopeField::XAmplitude, 0);
+  player.SetScopeValue(0, ScopeField::YAmplitude, 0);
+  player.SetScopeValue(0, ScopeField::XCentre, 0);
+  player.SetScopeValue(0, ScopeField::YCentre, 0);
+  // Magnification exposes discarded Atari subpixels in the actual canvas commands.
+  // Checking the clock alone missed the previous regression.
+  player.canvas.Resize(6400, 200);
+  std::vector<SDL_Color> pixels(6400 * 200);
+  PaletteColours palette{};
+  palette[15] = {255, 255, 255, 255};
+  auto pixel = [&](int x, int y) { return pixels[y * 6400 + x].r; };
+  auto frame = [&] {
+    player.Tick(ui, patterns, 0, 160, 100, 0);
+    player.canvas.BeginEffects();
+    player.DrawEffects(6400, 200, 1);
+    player.canvas.WritePixels(pixels.data(), 6400 * sizeof(SDL_Color), palette);
+  };
+  auto dot = [&](double x) {
+    const int left = int(std::floor(x * 20));
+    Check(pixel(left, 100) == 255 && pixel(left - 1, 100) == 0,
+          "fractional spatial output reaches the final dot without Atari-pixel snapping");
+  };
+  ScopeOscillator ramp{3, 128, 0, 128};
+  ramp.SetSpeedHundredths(25);
+  player.SetScopeModulation(0, 6, ramp);
+  for (int i = 0; i < 4; ++i) {
+    frame();
+    Check(std::abs(player.ScopePreciseValue(0, ScopeField::XCentre) - i * .25) < 1e-9,
+          "centre modulation changes output each frame while the whole wave index stays unchanged");
+    dot(160 + i * .25);
+  }
+  player.SetScopeValue(0, ScopeField::XCentre, 0);
+  player.SetScopeValue(0, ScopeField::XAmplitude, 128);
+  player.SetScopeValue(0, ScopeField::XWave, 3);
+  player.SetScopeModulation(0, 2, ramp);
+  for (int i = 0; i < 4; ++i) {
+    frame();
+    Check(std::abs(player.ScopePreciseValue(0, ScopeField::XPhase) - i * .25) < 1e-9,
+          "phase destination retains its fractional modulator output");
+    dot(32 + i * .25);
+  }
+  player.SetScopeValue(0, ScopeField::XPhase, 0);
+  player.SetScopeValue(0, ScopeField::XWave, 5); // Constant 127 at this trace phase.
+  player.SetScopeModulation(0, 4, ramp);
+  for (int i = 0; i < 4; ++i) {
+    frame();
+    Check(std::abs(player.ScopePreciseValue(0, ScopeField::XAmplitude) - i * .25) < 1e-9,
+          "amplitude destination retains its fractional modulator output");
+    dot(160 + 127 * i * .25 / 128);
+  }
+  player.SetScopeValue(0, ScopeField::XAmplitude, 128);
+  player.SetScopeValue(0, ScopeField::XWave, 3);
+  player.SetScopeValue(0, ScopeField::XPhase, 128);
+  player.SetScopeValue(0, ScopeField::Laser, 1);
+  player.SetScopeModulation(0, 0, ramp);
+  for (int i = 0; i < 4; ++i) {
+    frame();
+    const int right = 3200 + 31 * i * 5;
+    Check(pixel(right, 100) == 255 && pixel(right + 1, 100) == 0,
+          "fractional sweep advances all scan points and survives line endpoint scaling");
+  }
+  player.SetScopeValue(0, ScopeField::XSweep, 0);
+  ramp.phase = 255;
+  player.SetScopeModulation(0, 2, ramp);
+  ramp.phase_offset = 90;
+  player.SetScopeModulation(0, 3, ramp);
+  for (int i = 0; i < 8; ++i) {
+    frame();
+    const double x = player.ScopePreciseValue(0, ScopeField::XPhase);
+    const double y = player.ScopePreciseValue(0, ScopeField::YPhase);
+    Check(std::abs(x - (127 + i * .25)) < 1e-9 && std::abs(y - x - 64) < 1e-9,
+          "phase ramps cross their signed seam continuously and preserve quadrature");
+  }
+}
+
 void CheckScopeSymmetry() {
   using enum KmlOp;
   Controls ui(nullptr);
@@ -1186,6 +1276,7 @@ int main() {
     CheckScopeDefaults();
     CheckScopeModulation();
     CheckScopeFractionalSpeed();
+    CheckScopeFractionalOutput();
     CheckScopeSymmetry();
     CheckStarfieldTrails();
     CheckStarEmitter();

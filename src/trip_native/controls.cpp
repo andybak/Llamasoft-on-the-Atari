@@ -866,8 +866,11 @@ void Controls::ScopeModulationPanel(const SDL_FPoint* press) {
     }
   }
   if (!press) {
-    const auto output = "Now " + std::to_string(scripts.ScopeValue(scope_trace_, field.field));
-    Text(x + 224, 164, output.c_str(), 12, muted);
+    const double value = scripts.ScopePreciseValue(scope_trace_, field.field);
+    char output[40];
+    if (value == std::floor(value)) std::snprintf(output, sizeof(output), "Now %.0f", value);
+    else std::snprintf(output, sizeof(output), "Now %.2f", value);
+    Text(x + 224, 164, output, 12, muted);
   }
   if (LiveButton(press, {x, 234, 100, 25}, "Fixed value", oscillator.wave < 1)) {
     scripts.SetScopeValue(scope_trace_, field.field, scripts.ScopeValue(scope_trace_, field.field));

@@ -20,6 +20,8 @@ struct ScopeOscillator {
   bool shared_clock = false; // Original KML oscillators retain independent readheads.
   bool colour_across_scan = true; // Original colour advances at each of the 32 points.
   int speed_fraction = 0, subphase = 0; // Hundredths, exact at integer KML rates.
+  double precise_sampled = 0;
+  bool Fractional() const { return speed_fraction != 0 || subphase != 0; }
   int SpeedHundredths() const { return speed * 100 + speed_fraction; }
   void SetSpeedHundredths(int value) { speed = value / 100; speed_fraction = value % 100; }
   void SetPositionHundredths(int64_t value) {
@@ -125,6 +127,7 @@ class KmlPlayer final : public KmlHost {
   void UseScopeModulationWave(int trace, int parameter, int wave = 0);
   void FollowScopeParameter(int trace, int parameter);
   int ScopeValue(int trace, ScopeField field) const;
+  double ScopePreciseValue(int trace, ScopeField field) const;
   bool ScopeEdited(int trace, ScopeField field) const;
   void SetScopeValue(int trace, ScopeField field, int value);
   void FollowScope(int trace);
@@ -185,8 +188,8 @@ class KmlPlayer final : public KmlHost {
   void Plot(int x, int y, int colour);
   void StartPattern(Patterns& patterns, Effect effect, float x, float y, double time, double delay,
                     StrokeSource source);
-  template <class Draw>
-  void Transform(int x, int y, Draw draw) const;
+  template <class Coordinate, class Draw>
+  void Transform(Coordinate x, Coordinate y, Draw draw) const;
   void Oscillators(int x, int y);
   int EvaluateRoute(int destination, int x, int y) const;
   std::array<WaveClock, 8> clocks_{};
@@ -208,6 +211,8 @@ class KmlPlayer final : public KmlHost {
   std::array<std::array<Cycle, 4>, 200> cycles_{};
   using Osc = ScopeOscillator;
   int SampleOsc(const Osc& oscillator) const;
+  double SampleOscPrecise(const Osc& oscillator, bool circular = false) const;
+  double SampleWavePrecise(int wave, double phase) const;
   struct Trace {
     int on = 0, laser = 0, xwave = 1, ywave = 1;
     unsigned modulation_tick = 0; // Pauses with this trace, wraps after a full cycle at speed 0.01.
@@ -215,8 +220,9 @@ class KmlPlayer final : public KmlHost {
     std::array<std::optional<Osc>, 10> modulation_edits{};
     std::array<std::optional<int>, int(ScopeField::Count)> edits{};
     struct Point {
-      SDL_Point position;
+      SDL_FPoint position;
       int colour;
+      bool smooth = false;
     };
     std::deque<std::array<Point, 32>> frames;
   };

@@ -8,6 +8,7 @@
 #include <numbers>
 #include <cctype>
 #include <string_view>
+#include <type_traits>
 
 namespace trip_native {
 namespace {
@@ -612,6 +613,26 @@ int KmlPlayer::SampleOsc(const Osc& o) const {
   return o.wave < 1 ? o.phase : (ScopeWave(o.wave)[o.SampleIndex()] * o.amplitude) >> 7;
 }
 
+double KmlPlayer::SampleWavePrecise(int wave, double phase) const {
+  const double base = std::floor(phase), fraction = phase - base;
+  const int index = int(base) & 255;
+  const auto& samples = ScopeWave(wave);
+  return samples[index] + fraction * (samples[(index + 1) & 255] - samples[index]);
+}
+double KmlPlayer::SampleOscPrecise(const Osc& oscillator, bool circular) const {
+  if (oscillator.wave < 1 || !oscillator.Fractional()) return SampleOsc(oscillator);
+  const double phase = oscillator.phase + oscillator.subphase / 100.0 + oscillator.phase_offset * 256.0 / 360;
+  const double base = std::floor(phase), fraction = phase - base;
+  const int index = int(base) & 255;
+  const auto& wave = ScopeWave(oscillator.wave);
+  const double first = wave[index] * oscillator.amplitude / 128.0;
+  double difference = (wave[(index + 1) & 255] - wave[index]) * oscillator.amplitude / 128.0;
+  // Phase destinations wrap. A full-range saw must continue forwards at its seam,
+  // rather than interpolate backwards through a revolution in the final sample.
+  if (circular) difference = std::remainder(difference, 256.0);
+  return first + fraction * difference;
+}
+
 ScopeOscillator KmlPlayer::ScopeModulation(int trace, int parameter) const {
   const auto& t = traces_[trace];
   if (auto value = t.edits[int(scope_parameters[parameter])]) return {-1, *value, 0, 0, *value};
@@ -625,6 +646,7 @@ void KmlPlayer::SetScopeModulation(int trace, int parameter, ScopeOscillator osc
   if (oscillator.shared_clock && oscillator.wave > 0)
     oscillator.SyncClock(t.modulation_tick, parameter == 9 && oscillator.colour_across_scan ? 32 : 1);
   oscillator.sampled = SampleOsc(oscillator);
+  oscillator.precise_sampled = SampleOscPrecise(oscillator, parameter == 2 || parameter == 3);
   t.modulation_edits[parameter] = oscillator;
   t.edits[int(scope_parameters[parameter])].reset();
 }
@@ -672,6 +694,24 @@ int KmlPlayer::ScopeValue(int trace, ScopeField field) const {
     default: return value;
   }
 }
+double KmlPlayer::ScopePreciseValue(int trace, ScopeField field) const {
+  const auto& t = traces_[trace];
+  if (t.edits[int(field)]) return *t.edits[int(field)];
+  const auto found = std::find(scope_parameters.begin(), scope_parameters.end(), field);
+  if (found == scope_parameters.end()) return ScopeValue(trace, field);
+  const auto& edit = t.modulation_edits[found - scope_parameters.begin()];
+  if (!edit || edit->wave < 1 || !edit->Fractional() || field == ScopeField::Trail || field == ScopeField::Colour)
+    return ScopeValue(trace, field);
+  auto wrap = [](double value) { return value - 256 * std::floor(value / 256); };
+  switch (field) {
+    case ScopeField::XSweep:
+    case ScopeField::YSweep: return wrap(edit->precise_sampled + 128) - 128;
+    case ScopeField::XPhase:
+    case ScopeField::YPhase: return wrap(edit->precise_sampled);
+    default: return edit->precise_sampled;
+  }
+}
+
 bool KmlPlayer::ScopeEdited(int trace, ScopeField field) const {
   if (traces_[trace].edits[int(field)]) return true;
   auto found = std::find(scope_parameters.begin(), scope_parameters.end(), field);
@@ -777,17 +817,23 @@ void KmlPlayer::Tick(Controls& ui, Patterns& patterns, double time, int x, int y
   Effects();
   ++ticks_;
 }
-static SDL_Point PlotSymmetryCopy(int x, int y, int i) {
+template <class Coordinate>
+static auto PlotSymmetryCopy(Coordinate x, Coordinate y, int i) {
   if (i & 4) {
     std::swap(x, y);
     x += 60;
     y -= 60;
   }
-  return SDL_Point{((i ^ (i >> 1)) & 1) ? 319 - x : x, (i & 2) ? 199 - y : y};
+  using Point = std::conditional_t<std::is_integral_v<Coordinate>, SDL_Point, SDL_FPoint>;
+  return Point{((i ^ (i >> 1)) & 1) ? 319 - x : x, (i & 2) ? 199 - y : y};
 }
 
-template <class Draw>
-void KmlPlayer::Transform(int x, int y, Draw draw) const {
+template <class Coordinate, class Draw>
+void KmlPlayer::Transform(Coordinate x, Coordinate y, Draw draw) const {
+  auto half = [](Coordinate value) -> Coordinate {
+    if constexpr (std::is_integral_v<Coordinate>) return value >> 1;
+    else return value / 2;
+  };
   if (routed_[6] != 0x2323) x = x * routed_[6] / 319;
   if (routed_[7] != 0x2323) y = y * routed_[7] / 199;
   if (routed_[8] != 0x2323) x += routed_[8];
@@ -796,21 +842,24 @@ void KmlPlayer::Transform(int x, int y, Draw draw) const {
     if (((fx_ & 1) ? sym_[0] : 1) & (1 << i)) {
       auto p = PlotSymmetryCopy(x, y, i);
       if ((fx_ & 2) && p.x >= 0 && p.x < 320 && p.y >= 0 && p.y < 200) {
-        auto it = maps_[map_].find(p.y * 320 + p.x);
-        if (it != maps_[map_].end()) p = it->second;
-        if (p.x < 0 || p.y < 0) continue;
+        auto it = maps_[map_].find(int(p.y) * 320 + int(p.x));
+        if (it != maps_[map_].end()) {
+          if (it->second.x < 0 || it->second.y < 0) continue;
+          p = {Coordinate(it->second.x) + (p.x - int(p.x)), Coordinate(it->second.y) + (p.y - int(p.y))};
+        }
       }
-      auto post = [&](int x, int y) {
+      auto post = [&](Coordinate x, Coordinate y) {
         for (int j = 0; j < 8; ++j)
           if (((fx_ & 32) ? sym_[1] : 1) & (1 << j)) {
             auto q = PlotSymmetryCopy(x, y, j);
             draw(q);
           }
       };
-      auto paint = [&](int x, int y) {
+      auto paint = [&](Coordinate x, Coordinate y) {
         if (fx_ & 8) {
-          y = (y >> 1) + ((5 * x) >> 4);
-          x >>= 1;
+          if constexpr (std::is_integral_v<Coordinate>) y = half(y) + ((5 * x) >> 4);
+          else y = half(y) + 5 * x / 16;
+          x = half(x);
         }
         if (fx_ & 16) {
           for (auto rect : media_.globals[global_].windows)
@@ -820,10 +869,10 @@ void KmlPlayer::Transform(int x, int y, Draw draw) const {
       };
       if (fx_ & 4) {
         if (p.x < 60 || p.x >= 260) continue;
-        int u = p.x - 60, v = p.y;
-        if (cube_ & 4) paint((u + v + 120) >> 1, ((v >> 1) + 100 - (u >> 1)) >> 1);
-        if (cube_ & 1) paint((u + 120) >> 1, (v + 100 + (u >> 1)) >> 1);
-        if (cube_ & 2) paint((u + 320) >> 1, (v + 200 - (u >> 1)) >> 1);
+        Coordinate u = p.x - 60, v = p.y;
+        if (cube_ & 4) paint(half(u + v + 120), half(half(v) + 100 - half(u)));
+        if (cube_ & 1) paint(half(u + 120), half(v + 100 + half(u)));
+        if (cube_ & 2) paint(half(u + 320), half(v + 200 - half(u)));
       } else
         paint(p.x, p.y);
     }
@@ -1066,25 +1115,34 @@ void KmlPlayer::Effects() {
           if (edit->shared_clock && edit->wave > 0)
             edit->SyncClock(t.modulation_tick, i == 9 && edit->colour_across_scan ? 32 : 1);
           edit->sampled = SampleOsc(*edit);
+          edit->precise_sampled = SampleOscPrecise(*edit, i == 2 || i == 3);
         }
       }
       auto x_amplitude = ScopeModulation(index, 4), y_amplitude = ScopeModulation(index, 5);
       auto& colour_osc = t.modulation_edits[9] ? *t.modulation_edits[9] : t.osc[9];
       std::array<Trace::Point, 32> frame;
-      int x_phase = ScopeValue(index, ScopeField::XPhase);
-      int y_phase = ScopeValue(index, ScopeField::YPhase);
+      bool smooth = false;
+      for (int i = 0; i < 8; ++i)
+        if (const auto& edit = t.modulation_edits[i]; edit && edit->wave > 0 && edit->Fractional() &&
+            !t.edits[int(scope_parameters[i])]) smooth = true;
+      double x_phase = ScopePreciseValue(index, ScopeField::XPhase);
+      double y_phase = ScopePreciseValue(index, ScopeField::YPhase);
       for (auto& point : frame) {
-        auto coordinate = [&](int phase, ScopeField wave, const Osc& amplitude, int axis) {
-          return ScopeValue(index, axis == 0 ? ScopeField::XCentre : ScopeField::YCentre) +
-                 ((ScopeWave(ScopeValue(index, wave))[phase & 255] * SampleOsc(amplitude)) >> 7);
+        auto coordinate = [&](double phase, ScopeField wave, const Osc& amplitude, int axis) -> float {
+          const auto centre = axis == 0 ? ScopeField::XCentre : ScopeField::YCentre;
+          if (!smooth)
+            return float(ScopeValue(index, centre) +
+                         ((ScopeWave(ScopeValue(index, wave))[int(phase) & 255] * SampleOsc(amplitude)) >> 7));
+          return float(ScopePreciseValue(index, centre) +
+                       SampleWavePrecise(ScopeValue(index, wave), phase) * SampleOscPrecise(amplitude) / 128);
         };
         int colour = t.edits[int(ScopeField::Colour)].has_value()
                          ? ScopeValue(index, ScopeField::Colour)
                          : (SampleOsc(colour_osc) + (colour_osc.wave > 0 ? 8 : 0)) & 15;
         point = {{160 + coordinate(x_phase, ScopeField::XWave, x_amplitude, 0),
-                  100 + coordinate(y_phase, ScopeField::YWave, y_amplitude, 1)}, colour};
-        x_phase += ScopeValue(index, ScopeField::XSweep);
-        y_phase += ScopeValue(index, ScopeField::YSweep);
+                  100 + coordinate(y_phase, ScopeField::YWave, y_amplitude, 1)}, colour, smooth};
+        x_phase += ScopePreciseValue(index, ScopeField::XSweep);
+        y_phase += ScopePreciseValue(index, ScopeField::YSweep);
         if (x_amplitude.wave > 0) x_amplitude.Advance();
         if (y_amplitude.wave > 0) y_amplitude.Advance();
         // Original colour runs across the scan. Temporal colour holds one value for the frame.
@@ -1115,7 +1173,7 @@ void KmlPlayer::DrawEffects(int w, int h, int star_symmetry) {
       const bool laser = ScopeValue(index, ScopeField::Laser) != 0;
       const int size = ui_ ? ui_->dot_sizes[3 + index] : 1;
       for (const auto& frame : t.frames) {
-        std::array<SDL_Point, 8> previous{};
+        std::array<SDL_FPoint, 8> previous{};
         bool first = true;
         for (const auto& point : frame) {
           auto pt = point.position;
@@ -1124,19 +1182,23 @@ void KmlPlayer::DrawEffects(int w, int h, int star_symmetry) {
             for (int i = 0; i < 8; ++i)
               if (sym_[0] & (1 << i)) {
                 auto q = PlotSymmetryCopy(pt.x, pt.y, i);
-                SDL_Point p{int(q.x * w / 320.f), int(q.y * h / 200.f)};
+                SDL_FPoint p{q.x * w / 320.f, q.y * h / 200.f};
+                if (!point.smooth) p = {float(int(p.x)), float(int(p.y))};
                 if (first) previous[i] = p;
                 canvas.EffectLine(previous[i].x, previous[i].y, p.x, p.y, point.colour);
                 previous[i] = p;
               }
-          } else
-            Transform(pt.x, pt.y, [&](SDL_Point p) {
+          } else {
+            auto dot = [&](auto p) {
               canvas.EffectDot({(p.x - (size - 1) / 2.f) * w / 320.f,
                                 (p.y - (size - 1) / 2.f) * h / 200.f,
                                 std::max(1.f, size * w / 320.f), std::max(1.f, size * h / 200.f)}, point.colour,
                                ui_ ? ui_->dot_shapes[3 + index] : DotShape::Square, 1,
                                ui_ ? ui_->dot_softness[3 + index] : 100);
-            });
+            };
+            if (point.smooth) Transform(pt.x, pt.y, dot);
+            else Transform(int(pt.x), int(pt.y), dot);
+          }
           first = false;
         }
       }
