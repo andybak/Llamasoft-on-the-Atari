@@ -599,6 +599,17 @@ constexpr const char* destinations[] = {"KML cursor X",     "KML cursor Y",    "
                                         "Cursor Y offset",  "Second cursor X", "Second cursor Y",
                                         "Drawing X scale",  "Drawing Y scale", "Drawing X offset",
                                         "Drawing Y offset", "Display screen",  "Pattern slot"};
+// Reserve useful travel near zero while retaining the original full speed range.
+int ScopeSpeedFromSlider(int position) {
+  const int sign = position < 0 ? -1 : 1, value = std::abs(position);
+  return sign * (value <= 100 ? value : value <= 190 ? 100 + (value - 100) * 10
+                                                                 : 1000 + (value - 190) * 100);
+}
+int ScopeSpeedToSlider(int speed) {
+  const int sign = speed < 0 ? -1 : 1, value = std::abs(speed);
+  return sign * (value <= 100 ? value : value <= 1000 ? 100 + (value - 100 + 5) / 10
+                                                               : 190 + (value - 1000 + 50) / 100);
+}
 int LiveSliderValue(float x, float left, int low, int high) {
   float fraction = std::clamp((x - left - live_track_x) / live_track_w, 0.f, 1.f);
   return low + int(std::round(fraction * (high - low)));
@@ -633,14 +644,14 @@ bool Controls::LiveButton(const SDL_FPoint* press, SDL_FRect box, const char* la
 
 std::optional<int> Controls::LiveSlider(const SDL_FPoint* press, float x, float y, const char* label, int low,
                                         int high, int value, bool edited, Drag drag, int& selected,
-                                        int index) {
+                                        int index, const char* display) {
   if (!press) {
     Text(x, y + 1, label, 14, edited ? accent : ink);
     float fill = live_track_w * (std::clamp(value, low, high) - low) / (high - low);
     Fill({x + live_track_x, y + 10, live_track_w, 2}, edge);
     Fill({x + live_track_x, y + 10, fill, 2}, accent);
     Dot(renderer_, x + live_track_x + fill, y + 11, 4, accent);
-    Text(x + 284, y + 1, std::to_string(value).c_str(), 13, muted);
+    Text(x + 284, y + 1, display ? display : std::to_string(value).c_str(), 13, muted);
   }
   if (LiveButton(press, {x + 82, y, 22, 22}, "-")) return std::clamp(value - 1, low, high);
   if (LiveButton(press, {x + 257, y, 22, 22}, "+")) return std::clamp(value + 1, low, high);
@@ -803,7 +814,7 @@ void Controls::MoveScopeModulation(float x) {
   const int limit = std::max(std::abs(field.low), std::abs(field.high));
   int low = field.low, high = field.high;
   if (oscillator.wave > 0) {
-    const int lows[] = {-128, -limit, 0}, highs[] = {127, limit, 359};
+    const int lows[] = {-308, -limit, 0}, highs[] = {307, limit, 359};
     low = lows[scope_mod_slider_];
     high = highs[scope_mod_slider_];
   }
@@ -813,7 +824,7 @@ void Controls::MoveScopeModulation(float x) {
     return;
   }
   if (scope_mod_slider_ == 2) oscillator.phase_offset = value;
-  else if (scope_mod_slider_ == 0) oscillator.speed = value;
+  else if (scope_mod_slider_ == 0) oscillator.SetSpeedHundredths(ScopeSpeedFromSlider(value));
   else oscillator.amplitude = value;
   scripts.SetScopeModulation(scope_trace_, scope_parameter_, oscillator);
 }
@@ -900,12 +911,25 @@ void Controls::ScopeModulationPanel(const SDL_FPoint* press) {
   }
   const float step = std::clamp((height_ - dock - 326.f) / 2, 20.f, 38.f);
   const int limit = std::max(std::abs(field.low), std::abs(field.high));
-  const char* names[] = {"Speed", "Amount", "Phase deg"};
-  const int low[] = {-128, -limit, 0}, high[] = {127, limit, 359};
-  int* values[] = {&oscillator.speed, &oscillator.amplitude, &oscillator.phase_offset};
-  for (int i = 0; i < 3; ++i)
-    if (auto value = LiveSlider(press, x, 300 + step * i, names[i], low[i], high[i], *values[i], true,
-                                Drag::ScopeModSlider, scope_mod_slider_, i)) {
+  const int speed_position = ScopeSpeedToSlider(oscillator.SpeedHundredths());
+  auto speed_text = std::to_string(std::abs(oscillator.SpeedHundredths()) / 100);
+  const int fraction = std::abs(oscillator.SpeedHundredths()) % 100;
+  if (fraction) {
+    speed_text += "." + std::string(fraction < 10 ? "0" : "") + std::to_string(fraction);
+    if (speed_text.back() == '0') speed_text.pop_back();
+  }
+  if (oscillator.SpeedHundredths() < 0) speed_text = "-" + speed_text;
+  if (auto value = LiveSlider(press, x, 300, "Speed", -308, 307, speed_position, true,
+                              Drag::ScopeModSlider, scope_mod_slider_, 0, speed_text.c_str())) {
+    oscillator.SetSpeedHundredths(ScopeSpeedFromSlider(*value));
+    scripts.SetScopeModulation(scope_trace_, scope_parameter_, oscillator);
+  }
+  const char* names[] = {"Amount", "Phase deg"};
+  const int low[] = {-limit, 0}, high[] = {limit, 359};
+  int* values[] = {&oscillator.amplitude, &oscillator.phase_offset};
+  for (int i = 0; i < 2; ++i)
+    if (auto value = LiveSlider(press, x, 300 + step * (i + 1), names[i], low[i], high[i], *values[i], true,
+                                Drag::ScopeModSlider, scope_mod_slider_, i + 1)) {
       *values[i] = *value;
       scripts.SetScopeModulation(scope_trace_, scope_parameter_, oscillator);
     }

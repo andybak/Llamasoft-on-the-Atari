@@ -212,7 +212,8 @@ class Controls : public InstrumentSettings {
   bool LiveButton(const SDL_FPoint* press, SDL_FRect box, const char* label, bool active = false,
                   bool enabled = true);
   std::optional<int> LiveSlider(const SDL_FPoint* press, float x, float y, const char* name, int low,
-                                int high, int value, bool edited, Drag drag, int& selected, int index);
+                                int high, int value, bool edited, Drag drag, int& selected, int index,
+                                const char* display = nullptr);
   enum class StarPage { Emitter, Motion, Appearance };
   StarPage star_page_ = StarPage::Emitter;
   bool full_spin_range_ = false;

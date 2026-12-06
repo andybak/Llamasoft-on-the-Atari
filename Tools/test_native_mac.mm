@@ -757,6 +757,75 @@ void CheckScopeModulation() {
   Check(!player.ScopeEdited(0, ScopeField::XPhase), "stopping releases live oscillators");
 }
 
+void CheckScopeFractionalSpeed() {
+  Controls ui(nullptr);
+  Patterns patterns;
+  Gesture gesture;
+  ui.Resize(960, 600);
+  auto& player = ui.scripts;
+  Check(player.OpenScope(), "open fractional scope fixture");
+  auto tick = [&] { player.Tick(ui, patterns, 0, 160, 100, 0); };
+  ScopeOscillator slow{3, 0, 0, 128};
+  slow.SetSpeedHundredths(1);
+  slow.shared_clock = true;
+  player.SetScopeModulation(0, 2, slow);
+  // Configure the second target later, as a user would through the GUI.
+  for (int i = 0; i < 57; ++i) tick();
+  slow.phase_offset = 90;
+  player.SetScopeModulation(0, 3, slow);
+  for (int i = 57; i < 300; ++i) {
+    tick();
+    Check(((player.ScopeValue(0, ScopeField::YPhase) - player.ScopeValue(0, ScopeField::XPhase)) & 255) == 64,
+          "fractional shared clocks keep exact quadrature across the old 256-tick boundary");
+  }
+  Check(player.ScopeModulation(0, 2).phase == 3 && player.ScopeModulation(0, 2).subphase == 0,
+        "speed 0.01 advances only three wave samples in 300 ticks");
+  for (int i = 300; i < 25600; ++i) tick();
+  Check(player.ScopeModulation(0, 2).phase == 0 && player.ScopeModulation(0, 2).subphase == 0,
+        "slowest shared clock wraps after its full 25600-tick cycle");
+  tick();
+  player.SetScopeValue(0, ScopeField::Enabled, 0);
+  const auto paused = player.ScopeModulation(0, 2);
+  for (int i = 0; i < 10; ++i) tick();
+  Check(player.ScopeModulation(0, 2).phase == paused.phase &&
+            player.ScopeModulation(0, 2).subphase == paused.subphase,
+        "disabled traces preserve fractional phase as well as whole samples");
+  player.SetScopeValue(0, ScopeField::Enabled, 1);
+  ScopeOscillator reverse{3, 0, 0, 128};
+  reverse.SetSpeedHundredths(-10);
+  player.SetScopeModulation(0, 2, reverse);
+  for (int i = 0; i < 10; ++i) tick();
+  Check(player.ScopeModulation(0, 2).phase == 255 && player.ScopeModulation(0, 2).subphase == 0,
+        "independent speed -0.1 advances exactly one sample backwards in ten ticks");
+  for (bool scan : {false, true}) {
+    ScopeOscillator colour{1, 0, 0, 7};
+    colour.SetSpeedHundredths(1);
+    colour.colour_across_scan = scan;
+    player.SetScopeModulation(0, 9, colour);
+    for (int i = 0; i < 100; ++i) tick();
+    Check(player.ScopeModulation(0, 9).phase == (scan ? 32 : 1) &&
+              player.ScopeModulation(0, 9).subphase == 0,
+          "fractional colour timing distinguishes points from frames without rounding away small steps");
+  }
+  auto click = [&](float x, float y) {
+    Check(ui.Press(x, y, patterns, gesture, 0, nullptr), "fractional scope controls");
+    ui.EndEdit(patterns);
+  };
+  click(595, 560); // Tools
+  click(815, 66);  // Sillyscope
+  click(880, 100); // Modulation, X phase
+  player.SetScopeModulation(0, 2, {3, 0, 1, 128});
+  const auto other = player.ScopeModulation(0, 3);
+  click(720, 310); // Speed minus, 1 -> 0.99
+  Check(player.ScopeModulation(0, 2).SpeedHundredths() == 99,
+        "speed control gives hundredth precision below one");
+  click(900, 310); // Speed plus, 0.99 -> 1
+  Check(player.ScopeModulation(0, 2).SpeedHundredths() == 100,
+        "speed control returns exactly to legacy speed one");
+  Check(player.ScopeModulation(0, 3).SpeedHundredths() == other.SpeedHundredths(),
+        "fine speed editing does not alter other targets");
+}
+
 void CheckScopeSymmetry() {
   using enum KmlOp;
   Controls ui(nullptr);
@@ -1116,6 +1185,7 @@ int main() {
     CheckScopeScan();
     CheckScopeDefaults();
     CheckScopeModulation();
+    CheckScopeFractionalSpeed();
     CheckScopeSymmetry();
     CheckStarfieldTrails();
     CheckStarEmitter();

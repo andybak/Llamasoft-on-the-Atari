@@ -3,6 +3,7 @@
 #include "kml_media.h"
 #include "kml_midi.h"
 #include <optional>
+#include <cstdint>
 #include "pattern.h"
 #include "symmetry.h"
 #include <deque>
@@ -18,6 +19,20 @@ struct ScopeOscillator {
   int phase_offset = 0; // Fixed degrees, independent of the moving readhead.
   bool shared_clock = false; // Original KML oscillators retain independent readheads.
   bool colour_across_scan = true; // Original colour advances at each of the 32 points.
+  int speed_fraction = 0, subphase = 0; // Hundredths, exact at integer KML rates.
+  int SpeedHundredths() const { return speed * 100 + speed_fraction; }
+  void SetSpeedHundredths(int value) { speed = value / 100; speed_fraction = value % 100; }
+  void SetPositionHundredths(int64_t value) {
+    const int position = int((value % 25600 + 25600) % 25600);
+    phase = position / 100;
+    subphase = position % 100;
+  }
+  void Advance(int steps = 1) {
+    SetPositionHundredths(int64_t(phase) * 100 + subphase + int64_t(SpeedHundredths()) * steps);
+  }
+  void SyncClock(unsigned tick, int steps = 1) {
+    SetPositionHundredths(int64_t(tick) * SpeedHundredths() * steps);
+  }
   int SampleIndex() const { return (phase + (phase_offset * 256 + 180) / 360) & 255; }
 };
 enum class ScopeField { Enabled, Laser, XWave, YWave, XSweep, YSweep, XPhase, YPhase, Trail, Colour, XAmplitude, YAmplitude, XCentre, YCentre, Count };
@@ -195,7 +210,7 @@ class KmlPlayer final : public KmlHost {
   int SampleOsc(const Osc& oscillator) const;
   struct Trace {
     int on = 0, laser = 0, xwave = 1, ywave = 1;
-    unsigned modulation_tick = 0; // Pauses with this trace, wraps at the waveform period.
+    unsigned modulation_tick = 0; // Pauses with this trace, wraps after a full cycle at speed 0.01.
     std::array<Osc, 10> osc{};
     std::array<std::optional<Osc>, 10> modulation_edits{};
     std::array<std::optional<int>, int(ScopeField::Count)> edits{};

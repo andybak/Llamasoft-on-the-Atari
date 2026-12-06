@@ -620,10 +620,10 @@ ScopeOscillator KmlPlayer::ScopeModulation(int trace, int parameter) const {
 void KmlPlayer::SetScopeModulation(int trace, int parameter, ScopeOscillator oscillator) {
   auto& t = traces_[trace];
   oscillator.wave = std::clamp(oscillator.wave, -1, 8);
-  oscillator.speed = std::clamp(oscillator.speed, -128, 127);
+  oscillator.SetSpeedHundredths(std::clamp(oscillator.SpeedHundredths(), -12800, 12700));
   oscillator.phase_offset = std::clamp(oscillator.phase_offset, 0, 359);
   if (oscillator.shared_clock && oscillator.wave > 0)
-    oscillator.phase = (int(t.modulation_tick) * oscillator.speed * (parameter == 9 && oscillator.colour_across_scan ? 32 : 1)) & 255;
+    oscillator.SyncClock(t.modulation_tick, parameter == 9 && oscillator.colour_across_scan ? 32 : 1);
   oscillator.sampled = SampleOsc(oscillator);
   t.modulation_edits[parameter] = oscillator;
   t.edits[int(scope_parameters[parameter])].reset();
@@ -1064,7 +1064,7 @@ void KmlPlayer::Effects() {
       for (int i = 0; i < int(t.modulation_edits.size()); ++i) {
         if (auto& edit = t.modulation_edits[i]; edit) {
           if (edit->shared_clock && edit->wave > 0)
-            edit->phase = (int(t.modulation_tick) * edit->speed * (i == 9 && edit->colour_across_scan ? 32 : 1)) & 255;
+            edit->SyncClock(t.modulation_tick, i == 9 && edit->colour_across_scan ? 32 : 1);
           edit->sampled = SampleOsc(*edit);
         }
       }
@@ -1085,23 +1085,23 @@ void KmlPlayer::Effects() {
                   100 + coordinate(y_phase, ScopeField::YWave, y_amplitude, 1)}, colour};
         x_phase += ScopeValue(index, ScopeField::XSweep);
         y_phase += ScopeValue(index, ScopeField::YSweep);
-        if (x_amplitude.wave > 0) x_amplitude.phase = (x_amplitude.phase + x_amplitude.speed) & 255;
-        if (y_amplitude.wave > 0) y_amplitude.phase = (y_amplitude.phase + y_amplitude.speed) & 255;
+        if (x_amplitude.wave > 0) x_amplitude.Advance();
+        if (y_amplitude.wave > 0) y_amplitude.Advance();
         // Original colour runs across the scan. Temporal colour holds one value for the frame.
         if (colour_osc.wave > 0 && colour_osc.colour_across_scan)
-          colour_osc.phase = (colour_osc.phase + colour_osc.speed) & 255;
+          colour_osc.Advance();
       }
       if (colour_osc.wave > 0 && !colour_osc.colour_across_scan)
-        colour_osc.phase = (colour_osc.phase + colour_osc.speed) & 255;
+        colour_osc.Advance();
       for (int i = 0; i < 9; ++i) {
         auto& o = t.osc[i];
-        if (o.wave > 0) o.phase = (o.phase + o.speed) & 255;
+        if (o.wave > 0) o.Advance();
         if (auto& edit = t.modulation_edits[i]; edit && edit->wave > 0)
-          edit->phase = (edit->phase + edit->speed) & 255;
+          edit->Advance();
       }
       if (t.modulation_edits[9] && t.osc[9].wave > 0)
-        t.osc[9].phase = (t.osc[9].phase + 32 * t.osc[9].speed) & 255;
-      t.modulation_tick = (t.modulation_tick + 1) & 255;
+        t.osc[9].Advance(32);
+      t.modulation_tick = (t.modulation_tick + 1) % 25600;
       t.frames.push_back(frame);
       const int trail = std::max(1, ScopeValue(index, ScopeField::Trail) & 31);
       while (t.frames.size() > size_t(trail)) t.frames.pop_front();
